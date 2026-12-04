@@ -1,0 +1,143 @@
+# pico-f8 GPU API (`pf8g_`)
+
+Status: draft for review. The C interface to the graphics processor: drawing,
+draw state, video memory and frame presentation. Nothing else. The rest of
+the SDK (program structure, input, sound, memory address map, carts) is in
+[api.md](api.md) and builds on this API.
+
+Command encodings are not fixed here; each call is listed with how it reaches
+the hardware.
+
+## Conventions
+
+- Header: `#include <pf8g.h>` (also included by `<pf8.h>`). Every public
+  function, type, macro and constant starts with `pf8g_` / `PF8G_`.
+- **Scope.** The GPU knows only about drawing. No call here refers to carts,
+  sound, input, save data or the PICO-8-style address map.
+- **Types.** `int` for pixel coordinates, colours, indices, sizes and VRAM
+  addresses; `float` only where a command needs fractions (`pf8g_tline`);
+  `bool` for flags. Callers convert `float` → `int` themselves.
+- **Colours.** 0–15. Screen palette entries may also be 128–143 (the extra
+  colours).
+- **Coordinates.** (0, 0) is the top-left pixel; x grows right, y grows down.
+- **Descriptor structs.** Calls with more than six parameters take a pointer
+  to a `pf8g_<name>_desc` struct. Use a C99 compound literal with designated
+  initializers; omitted fields are zero, and each descriptor is defined so
+  zero is the sensible default where one exists. The descriptor is read
+  during the call, so a temporary is fine:
+
+  ```c
+  pf8g_spr(&(pf8g_spr_desc){ .n = 16, .x = px, .y = py, .flip_x = facing_left });
+  ```
+- **Current colour.** Calls with a colour argument accept `PF8G_PEN` (-1) to
+  use the current draw colour set by `pf8g_color`.
+- **How a call reaches the GPU** (column "Path"):
+  - **Q** — queued: packed into command words and written to the command
+    FIFO. Returns immediately (stalls only if the FIFO is full).
+  - **S** — synchronous: waits for the FIFO to drain, then reads VRAM.
+  - **REG** — reads a GPU status register.
+  - **CPU** — runs entirely in the library on the RISC-V core.
+- Writes to VRAM are queued, so they stay in order with draws and never
+  stall. Reads are synchronous.
+
+## Frames and synchronisation
+
+| Function | Path | Notes |
+|---|---|---|
+| `void pf8g_flip(void)` | Q + REG | End the frame: the GPU copies the draw target to the display buffer; waits for vsync. |
+| `void pf8g_sync(void)` | S | Wait until all queued commands have finished. |
+| `int pf8g_queue_free(void)` | REG | Free words in the command FIFO. |
+| `bool pf8g_idle(void)` | REG | True when the FIFO is empty and the GPU is not drawing. |
+
+## Draw state
+
+| Function | Path | Notes |
+|---|---|---|
+| `void pf8g_cls(int col)` | Q | Clear the draw target to `col`; resets clip and text cursor. |
+| `void pf8g_camera(int x, int y)` | Q | Offset subtracted from all draw coordinates. |
+| `void pf8g_clip(int x, int y, int w, int h)` | Q | Clip rectangle in screen space. |
+| `void pf8g_clip_reset(void)` | Q | Full-screen clip. |
+| `void pf8g_color(int col)` | Q | Set current draw colour. |
+| `void pf8g_cursor(int x, int y, int col)` | Q | Text cursor for `pf8g_print_cursor`. |
+| `void pf8g_pal(int c0, int c1, int which)` | Q | Remap `c0` → `c1` in the draw (`PF8G_PAL_DRAW`), screen (`PF8G_PAL_SCREEN`) or secondary (`PF8G_PAL_SECONDARY`) palette. |
+| `void pf8g_pal_reset(void)` | Q | Reset all palettes and transparency. |
+| `void pf8g_palt(int col, bool transparent)` | Q | Set sprite transparency for one colour. |
+| `void pf8g_palt_mask(int mask)` | Q | Set transparency for all 16 colours (bit 15 = colour 0). |
+| `void pf8g_fillp(int pattern, int flags)` | Q | 4×4 fill pattern (16 bits). `flags`: `PF8G_FILLP_TRANSPARENT`, `PF8G_FILLP_SPRITES`, `PF8G_FILLP_SECONDARY`. |
+
+## Primitives
+
+| Function | Path | Notes |
+|---|---|---|
+| `void pf8g_pset(int x, int y, int col)` | Q | |
+| `int pf8g_pget(int x, int y)` | S | |
+| `void pf8g_line(int x0, int y0, int x1, int y1, int col)` | Q | |
+| `void pf8g_rect(int x0, int y0, int x1, int y1, int col)` | Q | Corners inclusive. |
+| `void pf8g_rectfill(int x0, int y0, int x1, int y1, int col)` | Q | |
+| `void pf8g_rrect(int x, int y, int w, int h, int r, int col)` | Q | Rounded rectangle. |
+| `void pf8g_rrectfill(int x, int y, int w, int h, int r, int col)` | Q | |
+| `void pf8g_circ(int x, int y, int r, int col)` | Q | |
+| `void pf8g_circfill(int x, int y, int r, int col)` | Q | |
+| `void pf8g_oval(int x0, int y0, int x1, int y1, int col)` | Q | Ellipse in a bounding box. |
+| `void pf8g_ovalfill(int x0, int y0, int x1, int y1, int col)` | Q | |
+
+## Sprites and map
+
+| Function | Path | Notes |
+|---|---|---|
+| `void pf8g_spr(const pf8g_spr_desc *d)` | Q | Fields: `n, x, y, w, h, flip_x, flip_y`. `w`/`h` in sprites; 0 means 1. |
+| `void pf8g_sspr(const pf8g_sspr_desc *d)` | Q | Fields: `sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y`. Stretch a sprite-sheet region; `dw`/`dh` of 0 mean `sw`/`sh`. |
+| `int pf8g_sget(int x, int y)` | S | Sprite sheet pixel. |
+| `void pf8g_sset(int x, int y, int col)` | Q | |
+| `int pf8g_fget(int n)` | S | All 8 flags of sprite `n`. |
+| `bool pf8g_fget_bit(int n, int bit)` | S | |
+| `void pf8g_fset(int n, int flags)` | Q | |
+| `void pf8g_fset_bit(int n, int bit, bool on)` | Q | |
+| `void pf8g_map(const pf8g_map_desc *d)` | Q | Fields: `cel_x, cel_y, sx, sy, cel_w, cel_h, layers`. `cel_w`/`cel_h` of 0 mean "to the map edge"; `layers` is a sprite-flag mask (0 = all). |
+| `int pf8g_mget(int x, int y)` | S | |
+| `void pf8g_mset(int x, int y, int n)` | Q | |
+| `void pf8g_tline(const pf8g_tline_desc *d)` | Q | Fields: `int x0, y0, x1, y1; float mx, my, mdx, mdy; int layers`. Textured line sampling the map; `mx`/`my` in cells, `mdx`/`mdy` per pixel (no zero defaults except `layers`). Floats are sent as IEEE-754 single. |
+
+## Text
+
+| Function | Path | Notes |
+|---|---|---|
+| `int pf8g_print(const char *s, int x, int y, int col)` | Q | Returns the x just past the last character (computed on the CPU from glyph widths). Supports P8SCII control codes. |
+| `int pf8g_print_cursor(const char *s, int col)` | Q | Print at the text cursor, then advance it. |
+
+The library walks the string and handles control codes; each glyph is queued
+as a blit from the font in VRAM (the built-in font, or one the caller
+uploaded and selected with `pf8g_font_base`).
+
+## Display (0.2.x screen features)
+
+| Function | Path | Notes |
+|---|---|---|
+| `void pf8g_screen_mode(int mode)` | Q | Stretch / mirror / flip modes (`PF8G_MODE_*`). |
+| `void pf8g_scanline_palette(const int line_mask[8])` | Q | Per-scanline choice of screen vs secondary palette (128 bits). |
+| `void pf8g_bitplane_mask(int read, int write)` | Q | Bitplane read/write masks. |
+
+## Video memory (VRAM)
+
+64 KB owned by the GPU, with no fixed layout. Base registers say where each
+resource lives; changing them is how the 0.2.x remapping features work.
+
+| Function | Path | Notes |
+|---|---|---|
+| `void pf8g_screen_base(int addr)` | Q | Draw target (default `0x6000`). |
+| `void pf8g_sprite_base(int addr)` | Q | Sprite sheet (default `0x0000`). |
+| `void pf8g_map_base(int addr, int width)` | Q | Map and its width in cells (default `0x2000`, 128). |
+| `void pf8g_flags_base(int addr)` | Q | Sprite flags (default `0x3000`). |
+| `void pf8g_font_base(int addr)` | Q | Font (default `0x5600`). |
+| `void pf8g_vram_write(int dst, const void *src, int len)` | Q | Copy bytes from CPU memory into VRAM. |
+| `void pf8g_vram_fill(int dst, int val, int len)` | Q | |
+| `void pf8g_vram_copy(int dst, int src, int len)` | Q | Within VRAM, done by the GPU. |
+| `void pf8g_vram_read(void *dst, int src, int len)` | S | Copy bytes from VRAM into CPU memory. |
+| `void pf8g_reset(void)` | Q | Restore default base registers and draw state. |
+
+The defaults mirror PICO-8's layout so the SDK's PICO-8-style address map
+lines up with VRAM, but the GPU does not depend on them.
+
+## Open questions
+
+None yet.
