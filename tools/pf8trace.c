@@ -31,7 +31,7 @@ static const char *op_name(int op)
     case PF8G_OP_RESET: return "RESET";
     case PF8G_OP_CLS: return "CLS";
     case PF8G_OP_CAMERA: return "CAMERA";
-    case PF8G_OP_COLOR: return "COLOR";
+    case PF8G_OP_SET_COLOR: return "SET_COLOR";
     case PF8G_OP_PAL: return "PAL";
     case PF8G_OP_PAL_RESET: return "PAL_RESET";
     case PF8G_OP_PALT: return "PALT";

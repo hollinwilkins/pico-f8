@@ -124,13 +124,12 @@ static const char *number(int n, char *buf)
     return buf;
 }
 
-// Text is written in lower case: PICO-8's font draws lower-case codes as
-// its normal capitals.
 static void print_centered(const char *s, int y, int col)
 {
     int len = 0;
     while (s[len]) len++;
-    pf8g_print(s, 64 - len * 2, y, col);
+    pf8g_set_color(col);
+    pf8g_print(s, 64 - len * 2, y);
 }
 
 // ---- update --------------------------------------------------------------------
@@ -255,11 +254,14 @@ static void draw_traffic(void)
 static void draw_hud(void)
 {
     char buf[12];
-    pf8g_rectfill(0, 0, 127, 7, 1);
-    pf8g_print("score", 2, 1, 6);
-    pf8g_print(number(score, buf), 24, 1, 7);
-    pf8g_print("round", 54, 1, 6);
-    pf8g_print(number(round_no, buf), 76, 1, 7);
+    pf8g_set_color(1);
+    pf8g_rectfill(0, 0, 127, 7);
+    pf8g_set_color(6);
+    pf8g_print("Score", 2, 1);
+    pf8g_print("Round", 54, 1);
+    pf8g_set_color(7);
+    pf8g_print(number(score, buf), 24, 1);
+    pf8g_print(number(round_no, buf), 76, 1);
     for (int i = 0; i < lives; i++) pf8g_spr(&(pf8g_spr_desc){.n = SPR_HEART, .x = 119 - i * 9, .y = 0});
 }
 
@@ -276,8 +278,10 @@ static void draw_hedgehog(void)
 
 static void draw_panel(int y0, int y1)
 {
-    pf8g_rectfill(12, y0, 115, y1, 1);
-    pf8g_rect(12, y0, 115, y1, 6);
+    pf8g_set_color(1);
+    pf8g_rectfill(12, y0, 115, y1);
+    pf8g_set_color(6);
+    pf8g_rect(12, y0, 115, y1);
 }
 
 void pf8_draw(void)
@@ -290,24 +294,26 @@ void pf8_draw(void)
 
     if (state == TITLE) {
         draw_panel(36, 84);
-        print_centered("hedgehog crossing", 42, 10);
+        print_centered("Hedgehog Crossing", 42, 10);
         pf8g_spr(&(pf8g_spr_desc){.n = SPR_HEDGEHOG, .x = 60, .y = 52});
-        print_centered("arrows move", 64, 6);
-        if ((state_timer / 20) % 2 == 0) print_centered("press x to start", 74, 7);
+        print_centered("Arrows move", 64, 6);
+        if ((state_timer / 20) % 2 == 0) print_centered("Press X to start", 74, 7);
         return;
     }
 
     draw_hedgehog();
     draw_hud();
 
-    if (state == HOME) print_centered("home!", 60, 10);
+    if (state == HOME) print_centered("Home!", 60, 10);
     if (state == GAME_OVER) {
         draw_panel(40, 82);
-        print_centered("game over", 46, 8);
-        pf8g_print("score", 40, 56, 6);
-        pf8g_print(number(score, buf), 72, 56, 7);
-        pf8g_print("best", 40, 64, 6);
-        pf8g_print(number(best, buf), 72, 64, 7);
-        if ((state_timer / 20) % 2 == 0) print_centered("press x", 74, 7);
+        print_centered("Game over", 46, 8);
+        pf8g_set_color(6);
+        pf8g_print("Score", 40, 56);
+        pf8g_print("Best", 40, 64);
+        pf8g_set_color(7);
+        pf8g_print(number(score, buf), 72, 56);
+        pf8g_print(number(best, buf), 72, 64);
+        if ((state_timer / 20) % 2 == 0) print_centered("Press X", 74, 7);
     }
 }

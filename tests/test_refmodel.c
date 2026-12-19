@@ -22,9 +22,13 @@ static void w(uint32_t word) { pf8ref_write(&g, word); }
 static void cmd0(int op, uint32_t flags) { w(PF8G_CMD_HEADER(op, 0, flags)); }
 static void cls(int c) { cmd0(PF8G_OP_CLS, (uint32_t)c); }
 
-static void rect(int op, int x0, int y0, int x1, int y1, uint32_t col)
+static void set_color(int c) { cmd0(PF8G_OP_SET_COLOR, (uint32_t)c); }
+
+// Sets the colour, then draws: shapes take no colour of their own.
+static void rect(int op, int x0, int y0, int x1, int y1, int col)
 {
-    w(PF8G_CMD_HEADER(op, 2, col));
+    set_color(col);
+    w(PF8G_CMD_HEADER(op, 2, 0));
     w(PF8G_CMD_XY(x0, y0));
     w(PF8G_CMD_XY(x1, y1));
 }
@@ -100,14 +104,18 @@ static void test_rect(void)
 static void test_colour(void)
 {
     fresh();
-    rect(PF8G_OP_RECTFILL, 0, 0, 0, 0, PF8G_CMD_PEN);  // R1-U4: starts at 6
-    CHECK(pf8ref_pget(&g, 0, 0) == 6);
-    rect(PF8G_OP_RECTFILL, 1, 0, 1, 0, 11);  // a given colour becomes the pen
-    rect(PF8G_OP_RECTFILL, 2, 0, 2, 0, PF8G_CMD_PEN);
+    // Draws a one-pixel RECTFILL with no colour of its own.
+    w(PF8G_CMD_HEADER(PF8G_OP_RECTFILL, 2, 0));
+    w(PF8G_CMD_XY(0, 0));
+    w(PF8G_CMD_XY(0, 0));
+    CHECK(pf8ref_pget(&g, 0, 0) == 6);  // R1-U4: starts at 6
+    set_color(11);
+    w(PF8G_CMD_HEADER(PF8G_OP_RECTFILL, 2, 0));
+    w(PF8G_CMD_XY(2, 0));
+    w(PF8G_CMD_XY(2, 0));
     CHECK(pf8ref_pget(&g, 2, 0) == 11);
-    cmd0(PF8G_OP_COLOR, 4);
-    rect(PF8G_OP_RECTFILL, 3, 0, 3, 0, PF8G_CMD_PEN);
-    CHECK(pf8ref_pget(&g, 3, 0) == 4);
+    cls(4);  // CLS clears in its own colour and leaves the current one alone
+    CHECK(g.pen == 11);
 }
 
 static void test_camera(void)
@@ -203,12 +211,12 @@ static void test_glyph(void)
     // Character 'a' (97): rows 0 and 2 of a test glyph.
     uint8_t glyph[8] = {0x05, 0x00, 0x02};  // bits 0 and 2, then bit 1
     vram_write(PF8G_FONT_BASE + 8 * 97, glyph, 8);
-    w(PF8G_CMD_HEADER(PF8G_OP_GLYPH, 2, 10));
+    set_color(10);
+    w(PF8G_CMD_HEADER(PF8G_OP_GLYPH, 2, 0));
     w(97);
     w(PF8G_CMD_XY(50, 60));
     CHECK(pf8ref_pget(&g, 50, 60) == 10 && pf8ref_pget(&g, 51, 60) == 0 && pf8ref_pget(&g, 52, 60) == 10);
     CHECK(pf8ref_pget(&g, 51, 62) == 10 && count(10) == 3);
-    CHECK(g.pen == 10);  // print's colour stays as the draw colour
 }
 
 static void test_vram(void)

@@ -2,8 +2,8 @@
 set(font_c "${CMAKE_CURRENT_BINARY_DIR}/pf8_font.c")
 add_custom_command(
     OUTPUT "${font_c}"
-    COMMAND pf8asset font "${CMAKE_CURRENT_SOURCE_DIR}/assets/pico8_font.png" "${font_c}"
-    DEPENDS pf8asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/pico8_font.png"
+    COMMAND pf8asset font "${CMAKE_CURRENT_SOURCE_DIR}/assets/pf8_font.png" "${font_c}"
+    DEPENDS pf8asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/pf8_font.png"
     COMMENT "Converting the default font")
 
 # The SDK as built for the desktop. The RISC-V build (M3) uses the same files.

@@ -8,11 +8,6 @@
 
 static void send(uint32_t word) { pf8_port_gpu_write(word); }
 
-static uint32_t colour(int col)
-{
-    return col < 0 ? PF8G_CMD_PEN : ((uint32_t)col & 0x0Fu);
-}
-
 // The SDK remembers the transparency mask so pf8g_palt can change one bit.
 static uint16_t palt_mask = 0x8000;  // only colour 0 transparent
 
@@ -35,7 +30,7 @@ void pf8g_camera(int x, int y)
     send(PF8G_CMD_XY(x, y));
 }
 
-void pf8g_color(int col) { send(PF8G_CMD_HEADER(PF8G_OP_COLOR, 0, colour(col))); }
+void pf8g_set_color(int col) { send(PF8G_CMD_HEADER(PF8G_OP_SET_COLOR, 0, (uint32_t)col & 0x0Fu)); }
 
 void pf8g_pal(int c0, int c1, int which)
 {
@@ -62,21 +57,18 @@ void pf8g_palt(int col, bool transparent)
     pf8g_palt_mask(transparent ? (palt_mask | bit) : (palt_mask & ~bit));
 }
 
-static void rect_cmd(int op, int x0, int y0, int x1, int y1, int col)
+static void rect_cmd(int op, int x0, int y0, int x1, int y1)
 {
-    send(PF8G_CMD_HEADER(op, 2, colour(col)));
+    send(PF8G_CMD_HEADER(op, 2, 0));
     send(PF8G_CMD_XY(x0, y0));
     send(PF8G_CMD_XY(x1, y1));
 }
 
-void pf8g_rect(int x0, int y0, int x1, int y1, int col)
-{
-    rect_cmd(PF8G_OP_RECT, x0, y0, x1, y1, col);
-}
+void pf8g_rect(int x0, int y0, int x1, int y1) { rect_cmd(PF8G_OP_RECT, x0, y0, x1, y1); }
 
-void pf8g_rectfill(int x0, int y0, int x1, int y1, int col)
+void pf8g_rectfill(int x0, int y0, int x1, int y1)
 {
-    rect_cmd(PF8G_OP_RECTFILL, x0, y0, x1, y1, col);
+    rect_cmd(PF8G_OP_RECTFILL, x0, y0, x1, y1);
 }
 
 void pf8g_spr(const pf8g_spr_desc *d)
@@ -157,9 +149,8 @@ bool pf8g_fget_bit(int n, int bit) { return (pf8g_fget(n) >> (bit & 7)) & 1; }
 
 // Characters below 128 are 4 pixels wide, the symbols from 128 up are 8.
 // A newline returns to the starting x and moves down 6 pixels.
-int pf8g_print(const char *s, int x, int y, int col)
+int pf8g_print(const char *s, int x, int y)
 {
-    uint32_t c = colour(col);
     int start_x = x, right = x;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
         if (*p == '\n') {
@@ -168,7 +159,7 @@ int pf8g_print(const char *s, int x, int y, int col)
             continue;
         }
         if (*p < 16) continue;  // codes 0-15 hold the font's header, not glyphs
-        send(PF8G_CMD_HEADER(PF8G_OP_GLYPH, 2, c));
+        send(PF8G_CMD_HEADER(PF8G_OP_GLYPH, 2, 0));
         send(*p);
         send(PF8G_CMD_XY(x, y));
         x += *p < 128 ? 4 : 8;

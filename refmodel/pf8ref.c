@@ -61,15 +61,6 @@ void pf8ref_init(pf8ref *g)
     for (int i = 0; i < 16; i++) g->display_pal[i] = (uint8_t)i;
 }
 
-// A colour field: PF8G_CMD_PEN means the current colour; any other value
-// also becomes the current colour, as in PICO-8.
-static int take_colour(pf8ref *g, uint32_t field)
-{
-    if ((field & 0xFFu) == PF8G_CMD_PEN) return g->pen;
-    g->pen = (int)(field & 0x0Fu);
-    return g->pen;
-}
-
 // ---- the pixel stage: every drawn pixel goes through one of these --------
 
 // Shapes and text: camera, clip, then the draw palette.
@@ -213,7 +204,7 @@ static void cmd_flip(pf8ref *g)
 static int expected_args(uint32_t op)
 {
     switch (op) {
-    case PF8G_OP_RESET: case PF8G_OP_CLS: case PF8G_OP_COLOR: case PF8G_OP_PAL:
+    case PF8G_OP_RESET: case PF8G_OP_CLS: case PF8G_OP_SET_COLOR: case PF8G_OP_PAL:
     case PF8G_OP_PAL_RESET: case PF8G_OP_PALT: case PF8G_OP_FLIP:
         return 0;
     case PF8G_OP_CAMERA:
@@ -245,18 +236,18 @@ static void execute(pf8ref *g)
     case PF8G_OP_RESET: reset_state(g); break;
     case PF8G_OP_CLS: cmd_cls(g, (int)(flags & 0x0F)); break;
     case PF8G_OP_CAMERA: g->camera_x = PF8G_CMD_X(a[0]); g->camera_y = PF8G_CMD_Y(a[0]); break;
-    case PF8G_OP_COLOR: take_colour(g, flags); break;
+    case PF8G_OP_SET_COLOR: g->pen = (int)(flags & 0x0F); break;
     case PF8G_OP_PAL:
         if (flags & 0x100) g->screen_pal[flags & 0x0F] = (uint8_t)((flags >> 4) & 0x0F);
         else g->draw_pal[flags & 0x0F] = (uint8_t)((flags >> 4) & 0x0F);
         break;
     case PF8G_OP_PAL_RESET: reset_palettes(g); break;
     case PF8G_OP_PALT: g->transparent = (uint16_t)flags; break;
-    case PF8G_OP_RECT: cmd_rect(g, a[0], a[1], take_colour(g, flags), false); break;
-    case PF8G_OP_RECTFILL: cmd_rect(g, a[0], a[1], take_colour(g, flags), true); break;
+    case PF8G_OP_RECT: cmd_rect(g, a[0], a[1], g->pen, false); break;
+    case PF8G_OP_RECTFILL: cmd_rect(g, a[0], a[1], g->pen, true); break;
     case PF8G_OP_SPR: cmd_spr(g, flags, a[0], a[1]); break;
     case PF8G_OP_MAP: cmd_map(g, flags & 0xFF, a[0], a[1], a[2]); break;
-    case PF8G_OP_GLYPH: cmd_glyph(g, take_colour(g, flags), a[0], a[1]); break;
+    case PF8G_OP_GLYPH: cmd_glyph(g, g->pen, a[0], a[1]); break;
     case PF8G_OP_VRAM_WRITE: cmd_vram_write(g, a, g->arg_count); break;
     case PF8G_OP_VRAM_READ: cmd_vram_read(g, a[0], a[1]); break;
     case PF8G_OP_FLIP: cmd_flip(g); break;

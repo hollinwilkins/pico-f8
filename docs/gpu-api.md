@@ -31,8 +31,10 @@ when those features are built.
   ```c
   pf8g_spr(&(pf8g_spr_desc){ .n = 16, .x = px, .y = py, .flip_x = facing_left });
   ```
-- **Current colour.** Calls with a colour argument accept `PF8G_PEN` (-1) to
-  use the current draw colour set by `pf8g_color`.
+- **Current colour.** Shapes and text take no colour argument: they draw in
+  the current colour, which only `pf8g_set_color` changes (*from user*).
+  `pf8g_cls` keeps its colour, since it clears rather than draws, and does
+  not change the current colour.
 - **How a call reaches the GPU** (column "Path"):
   - **Q** — queued: packed into command words and written to the command
     FIFO. Returns immediately (stalls only if the FIFO is full).
@@ -59,8 +61,8 @@ when those features are built.
 | `void pf8g_camera(int x, int y)` | Q | Offset subtracted from all draw coordinates. |
 | `void pf8g_clip(int x, int y, int w, int h)` | Q | Clip rectangle in screen space. |
 | `void pf8g_clip_reset(void)` | Q | Full-screen clip. |
-| `void pf8g_color(int col)` | Q | Set current draw colour. |
-| `void pf8g_cursor(int x, int y, int col)` | Q | Text cursor for `pf8g_print_cursor`. |
+| `void pf8g_set_color(int col)` | Q | Set the current colour, used by shapes and text. Starts as 6. |
+| `void pf8g_cursor(int x, int y)` | Q | Text cursor for `pf8g_print_cursor`. |
 | `void pf8g_pal(int c0, int c1, int which)` | Q | Remap `c0` → `c1` in the draw (`PF8G_PAL_DRAW`), screen (`PF8G_PAL_SCREEN`) or secondary (`PF8G_PAL_SECONDARY`) palette. |
 | `void pf8g_pal_reset(void)` | Q | Reset all palettes and transparency. |
 | `void pf8g_palt(int col, bool transparent)` | Q | Set sprite transparency for one colour. |
@@ -71,17 +73,17 @@ when those features are built.
 
 | Function | Path | Notes |
 |---|---|---|
-| `void pf8g_pset(int x, int y, int col)` | Q | |
+| `void pf8g_pset(int x, int y)` | Q | |
 | `int pf8g_pget(int x, int y)` | S | |
-| `void pf8g_line(int x0, int y0, int x1, int y1, int col)` | Q | |
-| `void pf8g_rect(int x0, int y0, int x1, int y1, int col)` | Q | Corners inclusive. |
-| `void pf8g_rectfill(int x0, int y0, int x1, int y1, int col)` | Q | |
-| `void pf8g_rrect(int x, int y, int w, int h, int r, int col)` | Q | Rounded rectangle. |
-| `void pf8g_rrectfill(int x, int y, int w, int h, int r, int col)` | Q | |
-| `void pf8g_circ(int x, int y, int r, int col)` | Q | |
-| `void pf8g_circfill(int x, int y, int r, int col)` | Q | |
-| `void pf8g_oval(int x0, int y0, int x1, int y1, int col)` | Q | Ellipse in a bounding box. |
-| `void pf8g_ovalfill(int x0, int y0, int x1, int y1, int col)` | Q | |
+| `void pf8g_line(int x0, int y0, int x1, int y1)` | Q | |
+| `void pf8g_rect(int x0, int y0, int x1, int y1)` | Q | Corners inclusive. |
+| `void pf8g_rectfill(int x0, int y0, int x1, int y1)` | Q | |
+| `void pf8g_rrect(int x, int y, int w, int h, int r)` | Q | Rounded rectangle. |
+| `void pf8g_rrectfill(int x, int y, int w, int h, int r)` | Q | |
+| `void pf8g_circ(int x, int y, int r)` | Q | |
+| `void pf8g_circfill(int x, int y, int r)` | Q | |
+| `void pf8g_oval(int x0, int y0, int x1, int y1)` | Q | Ellipse in a bounding box. |
+| `void pf8g_ovalfill(int x0, int y0, int x1, int y1)` | Q | |
 
 ## Sprites and map
 
@@ -104,8 +106,8 @@ when those features are built.
 
 | Function | Path | Notes |
 |---|---|---|
-| `int pf8g_print(const char *s, int x, int y, int col)` | Q | Returns the x just past the last character (computed on the CPU from glyph widths). Supports P8SCII control codes. |
-| `int pf8g_print_cursor(const char *s, int col)` | Q | Print at the text cursor, then advance it. |
+| `int pf8g_print(const char *s, int x, int y)` | Q | Returns the x just past the last character (computed on the CPU from glyph widths). Supports P8SCII control codes. |
+| `int pf8g_print_cursor(const char *s)` | Q | Print at the text cursor, then advance it. |
 
 The library walks the string and handles control codes; each glyph is queued
 as a blit from the font in VRAM (the built-in font, or one the caller
@@ -156,29 +158,35 @@ point:  [15:0] x  [31:16] y   (both signed 16-bit)
 | `0x01` | `RESET` | — | — |
 | `0x02` | `CLS` | colour | — |
 | `0x03` | `CAMERA` | — | offset (point) |
-| `0x04` | `COLOR` | colour | — |
+| `0x04` | `SET_COLOR` | colour | — |
 | `0x05` | `PAL` | `[3:0]` from, `[7:4]` to, `[8]` 1 = screen palette | — |
 | `0x06` | `PAL_RESET` | — | — |
 | `0x07` | `PALT` | transparency mask, bit 15 = colour 0 | — |
-| `0x10` / `0x11` | `RECT` / `RECTFILL` | colour | corner, corner (points) |
+| `0x10` / `0x11` | `RECT` / `RECTFILL` | — | corner, corner (points) |
 | `0x20` | `SPR` | `[0]` flip x, `[1]` flip y | `[7:0]` sprite, `[15:8]` width, `[23:16]` height (sprites); position (point) |
 | `0x21` | `MAP` | layer mask | first cell, size in cells, screen position (points) |
-| `0x22` | `GLYPH` | colour | character code; position (point) |
+| `0x22` | `GLYPH` | — | character code; position (point) |
 | `0x30` | `VRAM_WRITE` | — | address, byte count, then the bytes, 4 per word, first byte in bits 7:0 |
 | `0x31` | `VRAM_READ` | — | address, byte count; the bytes come back through the read-back port, packed the same way |
 | `0x40` | `FLIP` | — | — |
 
-Rules settled while building M1 (*from Claude, tentative*):
+Rules settled at the M1 review (*from user*):
 
-- A colour field of `0xFF` means the current colour (`PF8G_PEN`). Any other
-  colour given to a command also becomes the current colour, as in PICO-8.
+- Only `SET_COLOR` changes the current colour. `RECT`, `RECTFILL` and
+  `GLYPH` carry no colour and draw in the current one; `CLS` clears in its
+  own colour and leaves the current one alone. This differs from PICO-8,
+  where a colour passed to any call also becomes the current colour.
 - `pf8g_print` sends one `GLYPH` per character. Character codes 0–15 hold
   the font's header, so they are skipped; `\n` returns to the starting x and
   moves down 6 pixels.
 - The map is 128 × 32 cells at `0x2000`. PICO-8's extra 32 rows shared with
   the sprite sheet are not supported yet.
-- Write text in lower case: PICO-8's font draws lower-case codes as its
-  normal capitals, and upper-case codes as a smaller style.
+- Text has upper and lower case. The default font
+  ([`sdk/assets/pf8_font.png`](../sdk/assets/pf8_font.png)) takes PICO-8's
+  capitals, moves them to codes 65–90, and adds lower-case letters drawn
+  for pico-f8 at 97–122. Lower-case letters are 3 pixels high, and the tails
+  of g, j, p, q and y use the line's sixth row. This differs from PICO-8,
+  which draws lower-case codes as capitals.
 
 ## Open questions
 

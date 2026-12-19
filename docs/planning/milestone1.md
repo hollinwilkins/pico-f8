@@ -1,8 +1,10 @@
 # Milestone 1: the game on the desktop
 
-Status: built on branch `m1-desktop`; waiting for the owner's review. All
-eight phases are done ([section 3](#3-phases)); the macOS build is untested
-([M1-Q2](#m1-q2-macos-build)). Everything below is *from Claude, tentative*
+Status: done and reviewed; merged to `main`. All eight phases are done
+([section 3](#3-phases)). *From user:* the game builds and plays well on the
+MacBook. The review changed two rules: colour is set only by
+`pf8g_set_color`, and text has upper and lower case
+([section 6](#6-open-questions)). Everything below is *from Claude, tentative*
 unless marked otherwise.
 
 Labels are explained in [overview.md](overview.md).
@@ -82,7 +84,7 @@ In order. Each phase ends with something runnable.
 | P1 repository and tools | Done | `CMakeLists.txt`, `CMakePresets.json`, `cmake/`, `scripts/setup.sh`, `third_party/` |
 | P2 SDK and command encoding | Done | `sdk/`; encoding in [gpu-api.md](../gpu-api.md#command-encoding-first-version-subset) |
 | P3 GPU reference model | Done | `refmodel/` |
-| P4 desktop runtime | Done on Linux; macOS untested | `desktop/` |
+| P4 desktop runtime | Done on Linux and macOS | `desktop/` |
 | P5 asset pipeline | Done | `tools/pf8asset.c`, `game/assets/` |
 | P6 the game | Done | `game/src/main.c` |
 | P7 tests and replay | Done: 3 tests | `tests/` |
@@ -200,12 +202,12 @@ Coordinates are signed 16-bit, packed two per word.
 |---|---|---|
 | `RESET` | — | startup |
 | `CLS` | colour | `pf8g_cls` |
-| `RECT`, `RECTFILL` | two corners, colour | `pf8g_rect`, `pf8g_rectfill` |
+| `RECT`, `RECTFILL` | two corners | `pf8g_rect`, `pf8g_rectfill` |
 | `SPR` | sprite number, position, size, flip flags | `pf8g_spr` |
 | `MAP` | map cell, screen position, size, layer mask | `pf8g_map` |
-| `GLYPH` | character, position, colour | `pf8g_print` (one per character) |
+| `GLYPH` | character, position | `pf8g_print` (one per character) |
 | `CAMERA` | offset | `pf8g_camera` |
-| `COLOR` | colour | `pf8g_color` |
+| `SET_COLOR` | colour | `pf8g_set_color` |
 | `PAL` | from, to, which palette | `pf8g_pal`, `pf8g_pal_reset` |
 | `PALT` | 16-bit mask | `pf8g_palt`, `pf8g_palt_mask` |
 | `VRAM_WRITE` | address, length, data words | asset upload |
@@ -318,28 +320,12 @@ pixels at most) at R2's measured 2–3 cycles per pixel is at most about
 
 ## 6. Open questions
 
-Raised while building; to settle at the M1 review.
-
-### M1-Q1: Rules settled while building
-
-Building M1 needed some rules no document had fixed. They are listed in
-[gpu-api.md](../gpu-api.md#command-encoding-first-version-subset): a colour
-given to any command becomes the current colour; character codes 0–15 are
-not drawn; the map is 128 × 32 cells; text is written in lower case to get
-capitals. Do you accept them? *From Claude, tentative: yes.*
-
-### M1-Q2: macOS build
-
-The build is set up for macOS the same way as scriblz, but Claude cannot
-reach the MacBook, so it is untested. Can you run the build steps in the
-[README](../../README.md#building) there and report what happens? *Open.*
-
-### M1-Q3: Playing the game
-
-The window was checked on a virtual display; nobody has played the game
-with a keyboard yet. linux-dev has no logged-in desktop, so play it on the
-MacBook (or log in on linux-dev) and say what to change: speed, difficulty,
-art, text. *Open.*
+None. The rules raised while building were settled at the M1 review
+(*from user*) and are listed in
+[gpu-api.md](../gpu-api.md#command-encoding-first-version-subset): only
+`pf8g_set_color` sets the colour, and shapes and text take none of their
+own; character codes 0–15 are not drawn; the map is 128 × 32 cells; text
+has upper and lower case.
 
 ## Appendix A. API used by the game
 
@@ -353,7 +339,7 @@ the game may trim it further.
 | Screen | `pf8g_cls`, `pf8g_rect`, `pf8g_rectfill` |
 | Sprites and map | `pf8g_spr`, `pf8g_map`, `pf8g_mget`, `pf8g_fget` |
 | Text | `pf8g_print` with the default font |
-| Draw state | `pf8g_camera`, `pf8g_color`, `pf8g_pal`, `pf8g_pal_reset`, `pf8g_palt` |
+| Draw state | `pf8g_camera`, `pf8g_set_color`, `pf8g_pal`, `pf8g_pal_reset`, `pf8g_palt` |
 | Input | `pf8_btn`, `pf8_btnp` (player 0) |
 | Other | `pf8_rnd`, `pf8_rnd_int`, `pf8_srand`, `pf8_time` |
 

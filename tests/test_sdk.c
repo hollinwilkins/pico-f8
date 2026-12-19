@@ -35,15 +35,15 @@ const pf8_assets pf8_game_assets = {0};
 static void test_packing(void)
 {
     sent_count = 0;
-    pf8g_rectfill(-1, 2, 300, -400, 9);
+    pf8g_rectfill(-1, 2, 300, -400);
     CHECK(sent_count == 3);
-    CHECK(sent[0] == PF8G_CMD_HEADER(PF8G_OP_RECTFILL, 2, 9));
+    CHECK(sent[0] == PF8G_CMD_HEADER(PF8G_OP_RECTFILL, 2, 0));
     CHECK(PF8G_CMD_X(sent[1]) == -1 && PF8G_CMD_Y(sent[1]) == 2);
     CHECK(PF8G_CMD_X(sent[2]) == 300 && PF8G_CMD_Y(sent[2]) == -400);
 
     sent_count = 0;
-    pf8g_rect(0, 0, 1, 1, PF8G_PEN);
-    CHECK(PF8G_CMD_FLAGS(sent[0]) == PF8G_CMD_PEN);
+    pf8g_set_color(9);
+    CHECK(sent_count == 1 && sent[0] == PF8G_CMD_HEADER(PF8G_OP_SET_COLOR, 0, 9));
 
     sent_count = 0;
     pf8g_spr(&(pf8g_spr_desc){.n = 33, .x = 5, .y = 6, .flip_y = true});
@@ -59,7 +59,7 @@ static void test_packing(void)
 
     // print: one GLYPH per character; returns the right edge.
     sent_count = 0;
-    int right = pf8g_print("ab\ncd", 10, 20, 7);
+    int right = pf8g_print("ab\ncd", 10, 20);
     CHECK(right == 18 && sent_count == 4 * 3);
     CHECK(PF8G_CMD_X(sent[11]) == 14 && PF8G_CMD_Y(sent[11]) == 26);
 

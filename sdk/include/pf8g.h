@@ -10,9 +10,6 @@
 extern "C" {
 #endif
 
-// Pass as a colour to use the current draw colour (set by pf8g_color).
-#define PF8G_PEN (-1)
-
 // Which palette pf8g_pal changes.
 #define PF8G_PAL_DRAW 0    // recolours pixels as they are drawn
 #define PF8G_PAL_SCREEN 1  // recolours the whole screen when it is shown
@@ -39,15 +36,15 @@ void pf8g_flip(void);  // the runtime calls this after pf8_draw
 // Draw state
 void pf8g_cls(int col);
 void pf8g_camera(int x, int y);
-void pf8g_color(int col);
+void pf8g_set_color(int col);  // the colour rect, rectfill and print use
 void pf8g_pal(int c0, int c1, int which);
 void pf8g_pal_reset(void);
 void pf8g_palt(int col, bool transparent);
 void pf8g_palt_mask(int mask);  // bit 15 = colour 0, bit 0 = colour 15
 
-// Primitives (corners inclusive, either order)
-void pf8g_rect(int x0, int y0, int x1, int y1, int col);
-void pf8g_rectfill(int x0, int y0, int x1, int y1, int col);
+// Primitives (corners inclusive, either order), in the current colour
+void pf8g_rect(int x0, int y0, int x1, int y1);
+void pf8g_rectfill(int x0, int y0, int x1, int y1);
 
 // Sprites and map
 void pf8g_spr(const pf8g_spr_desc *d);
@@ -56,8 +53,9 @@ int pf8g_mget(int x, int y);
 int pf8g_fget(int n);
 bool pf8g_fget_bit(int n, int bit);
 
-// Text. Returns the x just past the right-most character drawn.
-int pf8g_print(const char *s, int x, int y, int col);
+// Text in the current colour. Returns the x just past the right-most
+// character drawn.
+int pf8g_print(const char *s, int x, int y);
 
 // Video memory
 void pf8g_vram_write(int dst, const void *src, int len);

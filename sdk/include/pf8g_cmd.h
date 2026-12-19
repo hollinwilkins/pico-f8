@@ -6,8 +6,8 @@
 //   header: [31:24] opcode  [23:16] argument word count  [15:0] flags
 //
 // Points pack two signed 16-bit values into one word: x in bits 15:0 and
-// y in bits 31:16. Colours are 0-15; PF8G_CMD_PEN in a colour field means
-// "the current draw colour".
+// y in bits 31:16. Colours are 0-15. Shapes and text draw in the current
+// colour, which only SET_COLOR changes.
 #ifndef PF8G_CMD_H
 #define PF8G_CMD_H
 
@@ -23,7 +23,6 @@
 #define PF8G_CMD_X(w) ((int)(int16_t)((w) & 0xFFFFu))
 #define PF8G_CMD_Y(w) ((int)(int16_t)((w) >> 16))
 
-#define PF8G_CMD_PEN 0xFFu       // colour field value: use the current colour
 #define PF8G_CMD_MAX_ARGS 255u   // the count field is 8 bits
 
 enum pf8g_opcode {
@@ -31,21 +30,21 @@ enum pf8g_opcode {
     PF8G_OP_RESET = 0x01,      // no args. Default draw state and base addresses
     PF8G_OP_CLS = 0x02,        // flags: colour. Clears the screen, resets the clip
     PF8G_OP_CAMERA = 0x03,     // arg0: xy offset
-    PF8G_OP_COLOR = 0x04,      // flags: colour
+    PF8G_OP_SET_COLOR = 0x04,  // flags: colour
     PF8G_OP_PAL = 0x05,        // flags: [3:0] c0, [7:4] c1, [8] 0 = draw, 1 = screen
     PF8G_OP_PAL_RESET = 0x06,  // no args. Identity palettes; only colour 0 transparent
     PF8G_OP_PALT = 0x07,       // flags: transparency mask, bit 15 = colour 0
 
     // Primitives
-    PF8G_OP_RECT = 0x10,       // flags: colour. arg0: xy0, arg1: xy1
-    PF8G_OP_RECTFILL = 0x11,   // flags: colour. arg0: xy0, arg1: xy1
+    PF8G_OP_RECT = 0x10,       // arg0: xy0, arg1: xy1
+    PF8G_OP_RECTFILL = 0x11,   // arg0: xy0, arg1: xy1
 
     // Sprites, map, text
     PF8G_OP_SPR = 0x20,        // flags: [0] flip x, [1] flip y.
                                // arg0: [7:0] n, [15:8] w, [23:16] h (sprites). arg1: xy
     PF8G_OP_MAP = 0x21,        // flags: layer mask. arg0: cell xy, arg1: size xy (cells),
                                // arg2: screen xy
-    PF8G_OP_GLYPH = 0x22,      // flags: colour. arg0: character code, arg1: xy
+    PF8G_OP_GLYPH = 0x22,      // arg0: character code, arg1: xy
 
     // Video memory
     PF8G_OP_VRAM_WRITE = 0x30, // arg0: address, arg1: byte count, then the bytes,
