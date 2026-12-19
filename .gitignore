@@ -1,3 +1,4 @@
 scratch/
 build-*/
 .tools/
+__pycache__/

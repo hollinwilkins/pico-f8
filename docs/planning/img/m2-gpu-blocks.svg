@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="960" height="420" fill="#fff"/>
+<g font-size="12">
+  <rect x="15" y="14" width="14" height="14" fill="#e3e3e3" stroke="#555"/><text x="35" y="26">our SystemVerilog</text>
+  <rect x="165" y="14" width="14" height="14" fill="#d6e6ff" stroke="#2b5fb3"/><text x="185" y="26">Calyx (calyx-py)</text>
+  <rect x="315" y="14" width="14" height="14" fill="#ffffff" stroke="#555" stroke-dasharray="3 2"/><text x="335" y="26">outside the GPU</text>
+</g>
+<!-- pf8_gpu boundary -->
+<rect x="150" y="50" width="645" height="320" rx="10" fill="none" stroke="#888" stroke-dasharray="6 4"/>
+<text x="165" y="70" fill="#666" font-size="12">pf8_gpu.sv</text>
+<!-- CPU -->
+<rect x="15" y="115" width="110" height="60" rx="6" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+<text x="70" y="140" text-anchor="middle">CPU (M3)</text>
+<text x="70" y="158" text-anchor="middle" font-size="12" fill="#444">test bench now</text>
+<!-- cmd FIFO -->
+<rect x="180" y="115" width="115" height="60" rx="6" fill="#e3e3e3" stroke="#555"/>
+<text x="237" y="140" text-anchor="middle">command</text>
+<text x="237" y="158" text-anchor="middle">FIFO</text>
+<!-- Calyx core -->
+<rect x="340" y="85" width="260" height="225" rx="8" fill="#d6e6ff" stroke="#2b5fb3"/>
+<text x="470" y="106" text-anchor="middle" font-weight="bold" fill="#1d4486">Calyx core</text>
+<g font-size="13">
+  <rect x="360" y="118" width="220" height="34" rx="4" fill="#ffffff" stroke="#2b5fb3"/><text x="470" y="140" text-anchor="middle">command reader + choose</text>
+  <rect x="360" y="160" width="220" height="34" rx="4" fill="#ffffff" stroke="#2b5fb3"/><text x="470" y="182" text-anchor="middle">draw state registers</text>
+  <rect x="360" y="202" width="220" height="34" rx="4" fill="#ffffff" stroke="#2b5fb3"/><text x="470" y="224" text-anchor="middle">walker: the shared drawing loop</text>
+  <rect x="360" y="244" width="220" height="50" rx="4" fill="#ffffff" stroke="#2b5fb3"/><text x="470" y="265" text-anchor="middle">own loops: CLS, FLIP,</text><text x="470" y="283" text-anchor="middle">MAP, VRAM_WRITE/READ</text>
+</g>
+<!-- VRAM -->
+<rect x="645" y="110" width="125" height="60" rx="6" fill="#e3e3e3" stroke="#555"/>
+<text x="707" y="135" text-anchor="middle">VRAM</text>
+<text x="707" y="153" text-anchor="middle" font-size="12" fill="#444">64 KB</text>
+<!-- display buffer -->
+<rect x="645" y="230" width="125" height="60" rx="6" fill="#e3e3e3" stroke="#555"/>
+<text x="707" y="255" text-anchor="middle">display buffer</text>
+<text x="707" y="273" text-anchor="middle" font-size="12" fill="#444">8 KB</text>
+<!-- read-back FIFO -->
+<rect x="180" y="250" width="115" height="60" rx="6" fill="#e3e3e3" stroke="#555"/>
+<text x="237" y="275" text-anchor="middle">read-back</text>
+<text x="237" y="293" text-anchor="middle">FIFO</text>
+<!-- scanout -->
+<rect x="830" y="230" width="115" height="60" rx="6" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+<text x="887" y="255" text-anchor="middle">scanout (M4)</text>
+<text x="887" y="273" text-anchor="middle" font-size="12" fill="#444">test bench now</text>
+<!-- arrows -->
+<path d="M125,145 H178" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="151" y="137" text-anchor="middle" font-size="11" fill="#444">push</text>
+<path d="M295,145 H338" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M600,140 H643" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="621" y="131" text-anchor="middle" font-size="11" fill="#444">read,</text>
+<text x="621" y="162" text-anchor="middle" font-size="11" fill="#444">write</text>
+<path d="M600,260 H643" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="621" y="251" text-anchor="middle" font-size="11" fill="#444">FLIP</text>
+<path d="M770,260 H828" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M600,300 H812 V292" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="706" y="316" text-anchor="middle" font-size="11" fill="#444">display palette</text>
+<path d="M338,280 H297" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="317" y="272" text-anchor="middle" font-size="11" fill="#444">words</text>
+<path d="M180,280 H70 V177" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="125" y="272" text-anchor="middle" font-size="11" fill="#444">pop</text>
+<text x="472" y="395" text-anchor="middle" font-size="12" fill="#444">also out: idle (every command finished), flips and errors (counters for the test bench)</text>
+</svg>

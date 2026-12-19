@@ -1,8 +1,8 @@
 # pico-f8 plan: overview of the first version
 
-Status: draft for review (step 4 of the workflow). Milestone M1 is
-proposed in detail. M2–M6 are outlines only and will be designed at the
-check-in before each one starts.
+Status: M1 is done and reviewed. M2 is designed and in progress.
+M3–M6 are outlines only and will be designed at the check-in before each
+one starts.
 
 **Provenance and status labels used in this plan**
 
@@ -84,7 +84,7 @@ run it in the Verilator simulator. Feed it the game's recorded GPU commands
 from M1.
 
 Done when: every simulated frame matches the reference model's frame pixel
-for pixel. Outline: [milestone2.md](milestone2.md).
+for pixel. Design: [milestone2.md](milestone2.md).
 
 ### 3.3 M3: the whole console in simulation
 
@@ -114,7 +114,7 @@ Done when: the game is playable on HDMI with the keyboard. Outline:
 
 ### 3.6 M6: sound
 
-Research sound (R6) first, then build the sound unit the game needs, check
+Research sound (R7) first, then build the sound unit the game needs, check
 it in simulation against the reference model, and play it over HDMI.
 
 Done when: the game on the board has sound. Outline:
@@ -198,7 +198,7 @@ them.
 | libpng | v1.6.58 | built from source by CMake |
 | `hw_gutil.h` | scriblz `6a7d775` | copied into `third_party/` |
 | Ninja | Ubuntu package | installed by the owner |
-| Vivado | 2026.x | installed by the owner with their AMD account (M4) |
+| Vivado | 2026.x | installed during M2 with the owner's AMD account (*from user*) |
 
 ## 6. Open questions
 
@@ -213,4 +213,5 @@ None at this level. Each milestone document has its own.
 | R3 | [r3-riscv-core.md](../research/r3-riscv-core.md) | RISC-V core and toolchain |
 | R4 | [r4-kv260-workflow.md](../research/r4-kv260-workflow.md) | Building and loading PL designs on the KV260 |
 | R5 | [r5-dp-live-video.md](../research/r5-dp-live-video.md) | Live video into the DisplayPort controller |
-| R6 | not yet written | Sound; researched just before M6 |
+| R6 | [r6-gpu-building-blocks.md](../research/r6-gpu-building-blocks.md) | GPU building blocks in Calyx: FIFO connection, command choice, cycles per pixel, simulation speed (M2 check-in) |
+| R7 | not yet written | Sound; researched just before M6 |

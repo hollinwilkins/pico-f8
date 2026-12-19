@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="290" viewBox="0 0 800 290" font-family="sans-serif" font-size="14">
+  <rect width="800" height="290" fill="#ffffff"/>
+  <text x="20" y="30" font-weight="bold">Estimated GPU cycles per frame (game average) against one 60 fps frame at 100 MHz</text>
+  <!-- whole frame bar: 1,666,667 cycles = 700 px -->
+  <text x="20" y="62" font-size="12">whole frame: 1 667 000 cycles</text>
+  <rect x="20" y="70" width="700" height="26" fill="#f2f2f2" stroke="#888"/>
+  <rect x="20" y="70" width="57.5" height="26" fill="#2b5fb3"/>
+  <text x="84" y="88" font-size="12">used: about 137 000 (8%)</text>
+  <!-- zoom lines -->
+  <line x1="20" y1="96" x2="20" y2="140" stroke="#888" stroke-dasharray="3 3"/>
+  <line x1="77.5" y1="96" x2="720" y2="140" stroke="#888" stroke-dasharray="3 3"/>
+  <!-- zoomed: 137k = 700 px, 1k = 5.11 px -->
+  <text x="20" y="135" font-size="12">the used part, enlarged:</text>
+  <rect x="20" y="140" width="89.4" height="34" fill="#9fc3f0" stroke="#2b5fb3"/>
+  <rect x="109.4" y="140" width="434.4" height="34" fill="#2b5fb3" stroke="#2b5fb3"/>
+  <rect x="543.8" y="140" width="69" height="34" fill="#5f8fd6" stroke="#2b5fb3"/>
+  <rect x="612.8" y="140" width="102.2" height="34" fill="#d6e6ff" stroke="#2b5fb3" stroke-dasharray="4 3"/>
+  <rect x="715" y="140" width="5" height="34" fill="#333"/>
+  <text x="64.7" y="162" text-anchor="middle" font-size="12">CLS</text>
+  <text x="326.6" y="162" text-anchor="middle" font-size="12" fill="#ffffff">MAP: 16 384 pixels</text>
+  <text x="578.3" y="162" text-anchor="middle" font-size="12" fill="#ffffff">SPR, text</text>
+  <text x="663.9" y="162" text-anchor="middle" font-size="12">FLIP</text>
+  <g font-size="11" fill="#333">
+    <text x="64.7" y="192" text-anchor="middle">17 500</text>
+    <text x="326.6" y="192" text-anchor="middle">85 000</text>
+    <text x="578.3" y="192" text-anchor="middle">13 500</text>
+    <text x="663.9" y="192" text-anchor="middle">~20 000</text>
+    <text x="740" y="162">commands</text>
+    <text x="740" y="177">~1 000</text>
+  </g>
+  <g font-size="12" fill="#444">
+    <text x="20" y="225">Measured in exp3: fill 2.14 cycles per byte (CLS); 8×8 sprite 5.19 cycles per pixel (MAP cells, SPR, glyphs).</text>
+    <text x="20" y="245">FLIP (dashed) is not measured yet: about 2–3 cycles per byte for 8 192 bytes.</text>
+    <text x="20" y="265">Busiest frame: about 159 000 cycles (10%). At 50 MHz the same work is 16–19% of the frame.</text>
+  </g>
+</svg>
