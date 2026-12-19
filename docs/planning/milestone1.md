@@ -1,8 +1,7 @@
 # Milestone 1: the game on the desktop
 
-Status: draft for review. Everything below is *from Claude, tentative*
-unless marked otherwise. Not started; waiting for the check-in on the open
-questions in [section 6](#6-open-questions).
+Status: ready to start; all open questions are answered. Everything below
+is *from Claude, tentative* unless marked otherwise.
 
 Labels are explained in [overview.md](overview.md).
 
@@ -56,7 +55,10 @@ the ones that shape M1:
   MacBook. It uses GLFW 3 and WebGPU, set up the same way as the owner's
   [scriblz](https://codeberg.org/scriblz/scriblz) project
   ([4.7](#47-desktop-build-setup)).
-- *From user:* game art is drawn as PNG images ([4.6](#46-asset-sources)).
+- *From user:* game art is PNG images drawn by Claude; the map is a text
+  grid that the asset tool also renders as an image
+  ([4.6](#46-asset-sources)).
+- *From user:* a browser build comes later, as its own milestone.
 - *From user:* exact PICO-8 matching does not matter; the behaviour choices
   R1-U1 to R1-U8 in
   [R1 section 9](../research/r1-pico8-behaviour.md#9-behaviour-the-manual-leaves-unspecified)
@@ -241,17 +243,17 @@ A hedgehog crosses busy roads to get home.
 
 ### 4.6 Asset sources
 
-*From user:* art is drawn as PNG images.
+*From user:* art is PNG images, drawn by Claude. Claude writes them with a
+script, so they can still be edited in any paint program afterwards.
 
 - **Sprites:** one 128×128 PNG sprite sheet, using only the 16 palette
   colours ([R1 Appendix A](../research/r1-pico8-behaviour.md#appendix-a-palette)),
   in the layout PICO-8 uses (sprite `n` at column `n % 16`, row `n / 16`).
-- **Map:** *from Claude, tentative:* a text grid, one character per tile,
-  with a legend mapping characters to sprite numbers. Alternatively a PNG
-  with one pixel per tile ([M1-Q2](#m1-q2-map-format)).
+- **Map:** *from user:* a text grid, one character per tile, with a legend
+  mapping characters to sprite numbers. The asset tool also renders the map
+  as a PNG with the real sprites, so it can be reviewed as a picture.
 - **Flags:** a short text file listing each sprite's flags (for example
   "solid", "road").
-- Who draws the PNGs is open ([M1-Q1](#m1-q1-who-draws-the-art)).
 
 ### 4.7 Desktop build setup
 
@@ -267,7 +269,7 @@ A hedgehog crosses busy roads to get home.
 | PNG | libpng **v1.6.58** by `FetchContent`, static | Same, for the asset tool and frame PNGs |
 | macOS | Compiles the file that creates the surface as Objective-C and defines `GLFW_EXPOSE_NATIVE_COCOA`; links Metal and QuartzCore | Same |
 | Linux | No native-window define is set in scriblz, so surface creation has no Linux case there | Define `GLFW_EXPOSE_NATIVE_X11` and `GLFW_EXPOSE_NATIVE_WAYLAND` so both Linux window systems work |
-| Browser | Extra presets build with Emscripten and Dawn | Not in M1 ([M1-Q3](#m1-q3-browser-build)) |
+| Browser | Extra presets build with Emscripten and Dawn | *From user:* later, as its own milestone |
 
 *From Claude, tentative:* because the desktop runtime is CMake-based, the
 whole project uses CMake, including the Calyx and Verilator steps
@@ -283,24 +285,7 @@ pixels drawn, VRAM bytes written. This sets M2's speed target against the
 
 ## 6. Open questions
 
-### M1-Q1: Who draws the art?
-
-You chose PNG images. Do you want to draw them yourself, or should Claude
-produce them? Claude cannot use a paint program, so it would write the
-PNGs from a script, which can still be edited in any paint program
-afterwards. *Open.*
-
-### M1-Q2: Map format
-
-A text grid ([4.6](#46-asset-sources)) or a PNG with one pixel per tile?
-*From Claude, tentative: text grid, because PNG colours cannot name 256
-sprites.*
-
-### M1-Q3: Browser build
-
-scriblz can also build for the web browser (Emscripten and Dawn). Should
-pico-f8's desktop runtime do the same, now or later? *From Claude,
-tentative: later, as its own milestone.*
+None. All were answered by the owner on 2026-12-19.
 
 ## Appendix A. API used by the game
 
