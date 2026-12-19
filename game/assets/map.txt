@@ -1,0 +1,29 @@
+# Hedgehog crossing: one 16x16-cell screen.
+# Legend: = <character> <sprite number>. Sprite 0 is an empty cell.
+= . 0
+= g 1
+= f 2
+= r 3
+= - 4
+= k 5
+= K 9
+= p 6
+= h 8
+
+grid
+................
+hhhhhhhhhhhhhhhh
+gggfgggggggfgggg
+kkkkkkkkkkkkkkkk
+----------------
+----------------
+KKKKKKKKKKKKKKKK
+gfggggfgggggfggg
+kkkkkkkkkkkkkkkk
+----------------
+----------------
+KKKKKKKKKKKKKKKK
+pppppppppppppppp
+pppppppppppppppp
+ggggfggggggfgggg
+hhhhhhhhhhhhhhhh

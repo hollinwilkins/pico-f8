@@ -1,0 +1,8 @@
+# <sprite>: <flag> ... (flags 0-7; their meaning is set in game/src/main.c)
+# flag 0: solid, the hedgehog cannot walk into it
+# flag 1: road
+8: 0
+3: 1
+4: 1
+5: 1
+9: 1
