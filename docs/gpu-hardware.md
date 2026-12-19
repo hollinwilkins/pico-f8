@@ -1,8 +1,9 @@
 # The pico-f8 GPU hardware: a guide for newcomers
 
-Status: covers milestone 2's first three phases: the command reader,
+Status: covers milestone 2's first four phases: the command reader,
 `RESET`, `CLS` and `FLIP` (P1); the draw state and rectangles (P2); reading
-and writing VRAM (P3). Later phases add their parts to this guide. The design and
+and writing VRAM (P3); sprites, text and the map (P4). Later phases add
+their parts to this guide. The design and
 its reasons are in [milestone2.md](planning/milestone2.md); this guide
 explains how the hardware works, for a reader who has written software but
 never hardware.
@@ -38,9 +39,11 @@ Contents
   - [6.8 Always-on logic, written as expressions](#68-always-on-logic-written-as-expressions)
   - [6.9 The draw-state commands](#69-the-draw-state-commands)
   - [6.10 The walker: drawing rectangles](#610-the-walker-drawing-rectangles)
-  - [6.11 VRAM_WRITE: bytes from the command FIFO](#611-vram_write-bytes-from-the-command-fifo)
-  - [6.12 VRAM_READ: bytes into the read-back FIFO](#612-vram_read-bytes-into-the-read-back-fifo)
-  - [6.13 Where the cycles go](#613-where-the-cycles-go)
+  - [6.11 Sprites and text: the walker's other modes](#611-sprites-and-text-the-walkers-other-modes)
+  - [6.12 MAP: one sprite per cell](#612-map-one-sprite-per-cell)
+  - [6.13 VRAM_WRITE: bytes from the command FIFO](#613-vram_write-bytes-from-the-command-fifo)
+  - [6.14 VRAM_READ: bytes into the read-back FIFO](#614-vram_read-bytes-into-the-read-back-fifo)
+  - [6.15 Where the cycles go](#615-where-the-cycles-go)
 - [7. Testing](#7-testing)
   - [7.1 Traces](#71-traces)
   - [7.2 The lockstep test bench](#72-the-lockstep-test-bench)
@@ -172,7 +175,7 @@ Inside are five parts:
   screen here; the video output (M4) will read it.
 - **The read-back FIFO**: a second queue, of up to 1 024 words, the other
   way: `VRAM_READ` puts the bytes it reads here for the CPU to take
-  ([6.12](#612-vram_read-bytes-into-the-read-back-fifo)).
+  ([6.14](#614-vram_read-bytes-into-the-read-back-fifo)).
 - **The Calyx core** ([section 6](#6-the-core-part-by-part)): reads
   commands from the FIFO and runs them.
 
@@ -336,7 +339,7 @@ A *static group* says up front how many cycles it takes
 (`m.static_group("cls_write", 1)`: exactly one), and `cb.static_seq` runs
 static groups back to back with no checks in between. The GPU's inner
 loops use them, because every cycle saved there is saved 8 192 times
-([6.13](#613-where-the-cycles-go)).
+([6.15](#615-where-the-cycles-go)).
 
 ### 5.5 calyx-py and the build steps
 
@@ -521,7 +524,7 @@ cb.while_with(in_screen, cb.static_seq(flip_read, flip_write))
 The two can't be one cycle, because a RAM read takes a cycle to answer.
 They could overlap: read byte `i + 1` while writing byte `i`. That would
 make the copy about a third faster, but the frame budget doesn't need it
-([6.13](#613-where-the-cycles-go)), so the simpler loop stays.
+([6.15](#615-where-the-cycles-go)), so the simpler loop stays.
 
 ### 6.8 Always-on logic, written as expressions
 
@@ -552,6 +555,7 @@ x_swap = op2("lt", 18, "x_swap", rx1, rx0)    # rx1 < rx0, 18 bits wide
 | `pad(name, src, width, new_width)` | `src` with zeros on top | just wires |
 | `cat(name, hi, hi_width, lo, lo_width)` | the two side by side, `hi` on top | just wires |
 | `not_(name, src, width)` | every bit flipped | inverters |
+| `mux(name, width, cond, tru, fal)` | `tru` if `cond` is 1, else `fal` | a multiplexer (Calyx's `std_mux`) |
 
 Every call is one piece of hardware that exists all the time, not a step
 that runs. The name is the cell's name in the generated SystemVerilog,
@@ -601,7 +605,7 @@ The *walker* is the core's one drawing loop. Every drawing command sets up
 a *job*, a rectangle on the screen, and runs it. In P2 the walker has two
 modes, which are simply the command's own opcode, still in `hdr`:
 `RECTFILL` draws every pixel of the job, and `RECT` only those on its edge.
-P4 adds sprites and text.
+P4 adds sprites and text ([6.11](#611-sprites-and-text-the-walkers-other-modes)).
 
 ![Left: a rectangle partly off the left and bottom of the screen; only its on-screen part is visited, row by row, from x_first to x_last and down to y_last. Right: one pixel at odd x replaces the high half of its screen byte and keeps the low half](img/gpu-hw-walker.svg)
 
@@ -640,6 +644,11 @@ ex0.in_ = x_swap @ rx1
 A register can have two assignments to its input as long as their guards
 (`x_swap` and not `x_swap`) are never true at once. This is how Calyx
 writes a choice between two values: a *multiplexer*.
+
+Inside a group, as here, that is safe. Outside a group, on an always-on
+wire, it is not: P4 found that the Calyx compiler can lose such a wire's
+driver ([6.11](#611-sprites-and-text-the-walkers-other-modes)). Always-on
+choices use the `mux` helper instead ([6.8](#68-always-on-logic-written-as-expressions)).
 
 #### Clipping
 
@@ -700,7 +709,171 @@ Then two one-cycle steps, as in `FLIP`:
    ([4.3](#43-the-ram)), so the new byte is right in this cycle. If `draw` is
    0, `content_en` and `write_en` stay low, and nothing changes.
 
-### 6.11 VRAM_WRITE: bytes from the command FIFO
+### 6.11 Sprites and text: the walker's other modes
+
+`SPR` draws a block of sprites from the *sprite sheet*, a 128 × 128-pixel
+picture at VRAM `0x0000` holding 256 sprites of 8 × 8. `GLYPH` draws one
+character of the font at `0x5600`. Both are walker jobs, like a rectangle:
+the job's edges say where on the screen, and the walker visits its
+on-screen pixels in the same loops. What changes is where each pixel's
+colour comes from, and whether it is drawn.
+
+![Left: sprite 17 sits at column 8, row 8 of the sheet; its pixels are read left to right, or right to left when flipped; the source byte's address comes from sheet_x and sheet_y. Right: the three one-cycle steps of a sprite pixel: ask for the source byte, ask for the screen byte while the source byte arrives and is kept, then write the screen byte back](img/gpu-hw-sprite.svg)
+
+#### Setting up the job
+
+`spr_job` writes the edges from the screen position and the block's size
+(`w`, `h` sprites, so 8w × 8h pixels), and two more registers:
+`src_x0`, `src_y0`, the sheet pixel the job's top-left pixel comes from.
+Sprite `n` starts at column 8 × (`n` % 16) and row 8 × (`n` / 16) (R1-U7), which
+in bits is just `n`'s low and high 4 bits with three zero bits below each.
+With `flip_x` set, the job's first column comes from the block's far edge
+instead: `src_x0` + 8w − 1. Rows the same with `flip_y`.
+
+`glyph_job` writes an 8 × 8 job's edges and nothing else: the character
+code stays in `a0`.
+
+#### Where a pixel's colour comes from
+
+All always-on, from `px` and `py` like the rectangle's logic:
+
+- `dx`, `dy`: how far the pixel is from the job's left and top edges.
+- `sheet_x` = `src_x0` + `dx`, or `src_x0` − `dx` when flipped (a `mux`
+  between an adder and a subtractor). `sheet_y` the same.
+- The source byte's address: for a sprite, `64 × sheet_y + sheet_x / 2`
+  (bits again, no adder); for a glyph, `0x5600 + 8 × code + dy`, the
+  font's row for this pixel. `src_addr` picks one with a `mux`.
+- The colour: a sheet byte holds two pixels, so `sprite_col` is its high
+  half for odd `sheet_x`, else its low half. For a glyph, the colour is the
+  pen, as for rectangles.
+
+The colour then goes through the draw palette, as before.
+
+**Drawn or not.** The `draw` wire gains two more cases:
+
+```python
+draw.in_ = (is_rectfill | (is_rect & on_edge) |
+            (sprite_mode & ~off_sheet & ~is_transparent) |
+            (is_glyph & glyph_bit)) @ cb.HI
+```
+
+- `off_sheet`: `sheet_x` or `sheet_y` is 128 or more. A block can run
+  past the sheet's right or bottom edge; those pixels are not drawn,
+  as in the reference model. `sheet_x` is 12 bits wide so a block 255 sprites wide still
+  can't wrap round to the sheet's start.
+- `is_transparent`: the `PALT` register's bit for the sprite's own colour.
+  Colour `c` is bit 15 − `c` (R1-U5), so the register is shifted left by
+  `c` and bit 15 tested. The test uses the colour *before* the draw
+  palette, as PICO-8 does.
+- `glyph_bit`: bit `dx` of the font row, bit 0 being the left pixel.
+
+#### One pixel, three steps
+
+A sprite or glyph pixel needs a byte from VRAM before it can know its
+colour, so the walker adds a step in front:
+
+1. `pix_src`: ask VRAM for the source byte.
+2. `pix_read`: ask for the screen byte. VRAM's `read_data` now holds the
+   source byte; store it in `src_byte`.
+3. `pix_write`: as before. The colour comes from `src_byte`, the old screen
+   byte from `read_data`.
+
+VRAM has a single port, so the two reads can't happen in the same cycle.
+Rectangles don't need the source byte, so the row loop picks between two
+pixel bodies:
+
+```python
+cb.if_(needs_src.out,
+       cols(cb.static_seq(pix_src, pix_read, pix_write)),
+       cols(cb.static_seq(pix_read, pix_write)))
+```
+
+With the loop's test, that is 4 cycles a sprite pixel and 3 a rectangle
+pixel ([6.15](#615-where-the-cycles-go)). A glyph reads its font row again
+for every pixel, though it is the same byte for all 8 pixels of a row:
+keeping one pixel path for both modes is simpler, and text costs little.
+
+#### A compiler bug, and a check for it
+
+The first version of this section wrote its always-on choices the way
+`rect_job` does: a wire with two guarded assignments,
+
+```python
+sheet_x.in_ = flip_x @ sheet_x_back
+sheet_x.in_ = ~flip_x @ sheet_x_fwd
+```
+
+Every sprite came out in the colours of the sheet's first column. In the
+generated SystemVerilog, `sheet_x` was read but nothing drove it, so it
+was always 0. The Calyx compiler had removed the wire's assignments while
+simplifying the design. Groups' guarded assignments, which it handles
+differently, were unaffected.
+
+Two fixes followed:
+
+- Every always-on choice is a `std_mux` cell, through the `mux` helper. A
+  mux has one output, always driven; there is nothing to lose.
+- [`cmake/check_calyx_sv.py`](../cmake/check_calyx_sv.py) runs on every
+  build. It lists each `std_wire` in the generated SystemVerilog and fails
+  the build if one is read (`NAME_out`) but never driven (`assign
+  NAME_in = ...`). It was tested by deleting one wire's driver from a copy
+  of the output.
+
+### 6.12 MAP: one sprite per cell
+
+The *map* is 128 × 32 cells at VRAM `0x2000`, one byte each: the sprite
+number to draw there, 0 meaning empty. `MAP` draws a block of cells, from
+cell (`cx`, `cy`), `w` × `h` cells in size, at a screen position. Its
+loop runs the walker once per cell, as an 8 × 8 sprite job.
+
+**Which cells.** Cells outside the map are never visited. `cell_range`
+works out the first and last column: the larger of `cx` and 0, the
+smaller of `cx + w − 1` and 127; rows the same, up to 31. Cell
+coordinates use the offset form ([6.10](#610-the-walker-drawing-rectangles)),
+so cell 0 is `0x8000`. A size of 0 or less, or a block wholly off the map,
+gives no cells (`map_any` is false).
+
+**The loops.** Four registers hold the current cell (`mcx`, `mcy`) and
+its screen position (`mpx`, `mpy`). Moving one cell right adds 1 to `mcx`
+and 8 to `mpx`:
+
+```python
+draw_map = if map_any: [
+    map_rows_start,
+    while mcy <= my_last: [
+        map_row_start,
+        while mcx <= mx_last: [
+            if cell_visible: [
+                static_seq(map_ask, map_take),           # cell_n = map byte
+                if layers_set: static_seq(flags_ask, flags_take),
+                if cell_drawn: [cell_job, walk],
+            ],
+            map_cell_next,
+        ],
+        map_row_next,
+    ],
+]
+```
+
+- `cell_visible`: some of the cell's 8 × 8 pixels are on the screen. A
+  cell off the screen is skipped before its byte is read, which saves time
+  and changes nothing.
+- `map_ask`, `map_take`: read the cell's byte into `cell_n`, the same
+  two-step read as everywhere else. Its address is `0x2000 + 128 × y + x`:
+  bits again.
+- With a layer mask in the header's flags, also read the sprite's flags
+  byte (VRAM `0x3000 + n`).
+- `cell_drawn`: `cell_n` is not 0 and, with a mask, the flags share a bit
+  with it.
+- `cell_job` sets up the sprite job: edges from `mpx`, `mpy`, and
+  `src_x0`, `src_y0` from `cell_n`, never flipped. Then the same `walk`
+  as `SPR`'s.
+
+`mpx` and `mpy` are 21 bits, not 18: a block can start tens of thousands
+of cells left of the map, and its first visited cell's screen position is
+the screen position plus 8 × the cells skipped.
+
+### 6.13 VRAM_WRITE: bytes from the command FIFO
 
 `VRAM_WRITE` is how the CPU fills VRAM: the font, sprites and map at
 start-up. Its words are the address, the length in bytes, then the bytes,
@@ -732,7 +905,7 @@ Words after the last needed one (a command may carry more than its length
 needs) are left in the FIFO for `drop_word` to throw away, as for any
 command.
 
-### 6.12 VRAM_READ: bytes into the read-back FIFO
+### 6.14 VRAM_READ: bytes into the read-back FIFO
 
 `VRAM_READ` is the one way data comes back from the GPU: its address and
 length say which bytes, and the GPU packs them four to a word, the same
@@ -767,7 +940,7 @@ it is full ([4.2](#42-the-command-fifo)). So the core could drive
 `rb_push` high all the time and nothing would go wrong; what must wait for
 room is moving on to the next word.
 
-### 6.13 Where the cycles go
+### 6.15 Where the cycles go
 
 *Measured* in the tests:
 
@@ -777,19 +950,25 @@ room is moving on to the next word.
 | `CLS` | about 16 400 | 0.16 ms | 2 per byte |
 | `RECTFILL`, the whole screen | 50 328 | 0.50 ms | 3 per pixel, plus 3 per row |
 | `RECTFILL`, one pixel | 36 | | |
+| `SPR`, one 8 × 8 sprite | 352 | | |
+| `SPR`, 128 × 128 pixels | 66 712 | 0.67 ms | 4 per pixel, plus about 9 per row |
+| `GLYPH`, one character | 352 | | |
+| `MAP`, a screenful (16 × 16 cells) | 87 962 | 0.88 ms | about 344 per cell |
+| `MAP` cell skipped (off the screen, or not in the layer mask) | | | about 4–10 per cell |
 | `VRAM_WRITE` | about 15 per data word | | about 4 per byte |
 | `VRAM_READ` | about 21 per word; 34 for one byte | | about 5 per byte |
 | Other commands (reading, checking, choosing, one-cycle groups) | about 12–16 | | |
 
 Each pass of a `while` loop costs one cycle on top of its body: one to test
 the condition. That is why `CLS`, a one-cycle body, takes 2 cycles a byte,
-and `FLIP`'s and the walker's two-cycle bodies take 3. The VRAM commands
+`FLIP`'s and the walker's two-cycle bodies take 3, and a sprite
+pixel's three-cycle body 4. The VRAM commands
 add, for each word, a few cycles to take it from or put it into a FIFO
 and to test the outer loop. They run rarely: uploads at start-up and
 one-byte `mget`s.
 
 A frame at 60 fps is 1 666 666 cycles. `CLS` plus `FLIP` use 2.5% of it;
-filling the whole screen once more adds 3%.
+filling the whole screen once more adds 3%, and a screenful of map 5%.
 The design's estimate for a whole game frame is about 10%
 ([milestone2.md 4.5](planning/milestone2.md#45-commands-with-loops-of-their-own)).
 
@@ -827,6 +1006,11 @@ The traces so far:
 | `vram_write` | Uploads of every length 0–9 at even and odd addresses; wrapping at 64 KB; address bits above 16; the largest single command; an upload the SDK splits |
 | `vram_bad` | Lengths that don't fit their data words are errors and write nothing; extra data words are skipped |
 | `vram_read` | Read-backs of every length 0–9 at even and odd addresses; wrapping; two 4 KB reads back to back; a read the SDK splits; reads over 4 KB are errors; the SDK's `mget` |
+| `spr` | Sprite numbers, blocks of sprites, both flips, blocks running off the sheet's right and bottom edges, partly off each screen edge, the largest blocks far away, the camera, transparency masks, the draw palette after the transparency test |
+| `glyph` | The SDK's font and `pf8g_print`, all 256 character codes, colours, the draw palette, the camera, the screen's edges |
+| `map` | A screenful; blocks running off the map's edges or starting left of it; sizes of 0 and less; the whole map mostly off the screen; each layer mask bit; the camera, transparency and the draw palette |
+| `draw_random` | 6 frames of 50 random drawing commands each: sprites, text, map, rectangles and draw-state changes |
+| `costs` | Not a check of anything new: each frame does one kind of drawing, so `-v` measures it ([6.15](#615-where-the-cycles-go)) |
 | `vram_read` with `-r 40` (test `gpu_vram_read_slow`) | The same, with the bench reading only every 40 cycles, so the read-back FIFO fills and the GPU must wait |
 
 ### 7.2 The lockstep test bench
@@ -851,7 +1035,7 @@ The traces so far:
 command all at once, the moment its last word arrives, and its read-back
 queue holds 1 024 words. One `VRAM_READ` fits, but two back to back would
 overflow it, which the model counts as an error, while the GPU waits for
-the CPU instead ([6.12](#612-vram_read-bytes-into-the-read-back-fifo)). So
+the CPU instead ([6.14](#614-vram_read-bytes-into-the-read-back-fifo)). So
 the bench passes words to the model through a queue of its own, in order,
 and holds back a `VRAM_READ` (and everything after it) until the model's
 read-back queue is empty: the model then waits just as the GPU does.
@@ -876,10 +1060,18 @@ the tests run, then the bugs taken out again:
 | Byte addresses step by 2 | `vram_write`, `vram_bad`, `vram_read`, `gpu_vram_read_slow` |
 | `VRAM_READ` moves on without waiting for room | `gpu_vram_read_slow`: words were lost |
 | `VRAM_READ` allows 4 097 bytes | `vram_read`, `gpu_vram_read_slow` |
+| `SPR` ignores `flip_x` (or `flip_y`) | `spr`, `draw_random` |
+| Transparency ignored | `spr`, `map`, `draw_random` |
+| Pixels off the sheet drawn | `spr`, `draw_random` |
+| The sheet byte's two halves swapped | `spr`, `map`, `draw_random` |
+| A glyph's font bits read right to left | `glyph`, `draw_random` |
+| `MAP` skips cells partly off the screen's left edge | `map`, `draw_random` |
+| `MAP` draws sprite 0 (empty cells) | `map`, `draw_random` |
+| `MAP` ignores the layer mask | `map`, `draw_random` |
 
 One bug that was tried did *not* fail any test: driving `rb_push` high
 without checking `rb_full`. That is not a bug, because the FIFO ignores a
-push while full ([6.12](#612-vram_read-bytes-into-the-read-back-fifo)).
+push while full ([6.14](#614-vram_read-bytes-into-the-read-back-fifo)).
 
 ### 7.3 Running the tests
 
@@ -907,7 +1099,19 @@ Options: `-n <frames>` stops after that many `FLIP`s; `-o <prefix>` names
 the files written on a failure; `-f <file>` writes every frame the GPU
 displays, to look at with `pf8frame png` ([7.4](#74-when-a-test-fails));
 `-r <cycles>` reads a read-back word only every that many cycles. If the
-read-back FIFO ever filled, it also prints for how many cycles.
+read-back FIFO ever filled, it also prints for how many cycles. `-v`
+prints each frame's busy cycles, and how many of them were the `FLIP`:
+
+```sh
+build-debug/hw/gpu/gpu_tb_obj/gpu_tb build-debug/hw/gpu/traces/costs.trace -v
+```
+
+```
+frame 4: 112555 busy cycles, FLIP 24593
+```
+
+Frame 4 of `costs` is a screenful of map, so the map itself took
+112 555 − 24 593 = 87 962 cycles.
 
 ### 7.4 When a test fails
 
@@ -933,8 +1137,6 @@ build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.ref.frames 0 ref.png 
 Each phase adds its part to this guide
 ([milestone2.md 3](planning/milestone2.md#3-phases)):
 
-- P4: sprites, text and the map: the walker's other two modes, and a
-  third step per pixel that reads the sprite sheet.
 - P5: random command streams.
 - P6: the whole game, frame by frame.
 - P7: the FPGA build: how big the GPU is, and how fast it can run.
@@ -953,16 +1155,19 @@ Each phase adds its part to this guide
 | Combinational logic | Logic with no registers: its outputs follow its inputs within the cycle |
 | Comb group | A Calyx group with no `done`, used to compute a condition |
 | Cycle | The time between two rising clock edges; 10 ns at 100 MHz |
+| Draw state | Registers that drawing commands use: camera, colour, palettes, transparency |
 | FIFO | First in, first out: a queue |
 | First-word fall-through | A FIFO whose oldest word is on its output before it is popped |
 | FPGA | Field-programmable gate array: a chip whose wiring is loaded from a file |
+| Glyph | One character of the font: 8 rows of 8 bits in VRAM |
 | Group | A Calyx step: assignments that take effect while it runs, and a `done` |
-| Draw state | Registers that drawing commands use: camera, colour, palettes, transparency |
 | Instantiate | Place a copy of a module in a design and connect its ports |
 | Job | A walker's task: a rectangle on the screen and a mode |
-| Multiplexer | Hardware that picks one of several values; in Calyx, guarded assignments to one input |
+| Map | 128 × 32 cells in VRAM, each a sprite number; `MAP` draws a block of them |
+| Multiplexer | Hardware that picks one of several values; in Calyx, a `std_mux` cell, or guarded assignments to one input inside a group |
 | Offset form | A number shifted up so it is never negative, letting unsigned comparisons order signed values |
 | Port | A module's input or output; or one access path into a memory |
+| Sprite sheet | The 128 × 128-pixel picture at VRAM `0x0000` that sprites are cut from: 256 of 8 × 8 |
 | Register | Storage that takes a new value only at a clock edge |
 | Read-back FIFO | The queue `VRAM_READ`'s words wait in for the CPU |
 | Rising edge | The moment the clock goes from 0 to 1 |
@@ -987,3 +1192,4 @@ Each phase adds its part to this guide
 | [`hw/gpu/tests/traces.c`](../hw/gpu/tests/traces.c) | Writes the test traces ([7.1](#71-traces)) |
 | [`hw/gpu/CMakeLists.txt`](../hw/gpu/CMakeLists.txt) | Build steps and tests |
 | [`cmake/Calyx.cmake`](../cmake/Calyx.cmake) | The Calyx and Verilator build functions ([5.5](#55-calyx-py-and-the-build-steps)) |
+| [`cmake/check_calyx_sv.py`](../cmake/check_calyx_sv.py) | Fails the build if Calyx's output reads a wire nothing drives ([6.11](#611-sprites-and-text-the-walkers-other-modes)) |

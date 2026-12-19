@@ -298,6 +298,224 @@ static void t_vram_read(void)
     pf8g_flip();
 }
 
+// ---- P4: sprites, text and the map ---------------------------------------------------
+
+extern const uint8_t pf8_font_data[2048];  // the SDK's default font (sdk/assets)
+
+// A sprite sheet where every pixel's colour depends on its position, so a
+// sprite drawn from the wrong place or the wrong way round shows.
+static void load_sheet(void)
+{
+    static uint8_t sheet[0x2000];
+    for (int y = 0; y < 128; y++)
+        for (int x = 0; x < 128; x += 2) {
+            int a = (x * 3 + y * 5 + (x >> 3) * 7) & 15, b = ((x + 1) * 3 + y * 5 + y / 7) & 15;
+            sheet[y * 64 + x / 2] = (uint8_t)(a | b << 4);
+        }
+    pf8g_vram_write(PF8G_SPRITE_BASE, sheet, sizeof sheet);
+}
+
+static void spr(int n, int x, int y, int w, int h, bool fx, bool fy)
+{
+    pf8g_spr_desc d = {.n = n, .x = x, .y = y, .w = w, .h = h, .flip_x = fx, .flip_y = fy};
+    pf8g_spr(&d);
+}
+
+// SPR: sprite numbers, block sizes, flips, the sheet's edges, the screen's
+// edges, transparency and the draw palette.
+static void t_spr(void)
+{
+    load_sheet();
+    pf8g_cls(0);
+    spr(0, 0, 0, 1, 1, false, false);
+    spr(1, 10, 0, 1, 1, true, false);
+    spr(17, 20, 0, 1, 1, false, true);
+    spr(34, 30, 0, 1, 1, true, true);
+    spr(15, 40, 0, 1, 1, false, false);      // the sheet's last column
+    spr(255, 50, 0, 1, 1, false, false);     // its last sprite
+    spr(5, 60, 0, 3, 2, false, false);       // a block of sprites
+    spr(5, 90, 0, 3, 2, true, true);         // ...flipped: the whole block turns
+    spr(14, 0, 20, 4, 1, false, false);      // runs off the sheet's right edge: dropped
+    spr(14, 40, 20, 4, 1, true, false);      // ...flipped
+    spr(240, 0, 30, 1, 3, false, false);     // off the bottom edge
+    spr(240, 10, 30, 1, 3, false, true);
+    spr(0, 30, 30, 16, 16, false, false);    // the whole sheet, clipped by the screen
+    pf8g_flip();
+
+    pf8g_cls(1);
+    spr(3, -4, -4, 1, 1, false, false);      // partly off each edge of the screen
+    spr(3, 124, -4, 1, 1, true, false);
+    spr(3, -4, 124, 1, 1, false, true);
+    spr(3, 124, 124, 1, 1, true, true);
+    spr(3, -8, 50, 1, 1, false, false);      // just off
+    spr(3, 128, 50, 1, 1, false, false);
+    spr(0, -32768, -32768, 255, 255, false, false);  // as big as a block gets, far away
+    spr(0, 32760, 32760, 255, 255, true, true);
+    spr(7, 20, 20, 255, 2, false, false);    // 2 040 pixels wide, mostly off the sheet
+    spr(7, 20, 40, 255, 2, true, false);
+    pf8g_camera(-30, 10);
+    spr(9, 0, 0, 2, 2, false, false);
+    pf8g_camera(0, 0);
+    pf8g_flip();
+
+    pf8g_cls(2);
+    pf8g_palt_mask(0);                       // nothing transparent
+    spr(16, 0, 0, 2, 2, false, false);
+    pf8g_palt_mask(0xFFFF);                  // everything transparent
+    spr(16, 20, 0, 2, 2, false, false);
+    pf8g_palt_mask(0x5A5A);                  // a mix
+    spr(16, 40, 0, 2, 2, false, false);
+    pf8g_palt(5, false);
+    pf8g_palt(0, true);
+    spr(16, 60, 0, 2, 2, true, false);
+    for (int c = 0; c < 16; c++) pf8g_pal(c, (c + 3) & 15, PF8G_PAL_DRAW);
+    pf8g_palt(8, true);                      // transparency tests the sprite's own colour, before the palette
+    spr(16, 80, 0, 2, 2, false, false);
+    pf8g_pal_reset();
+    spr(16, 100, 0, 2, 2, false, false);
+    pf8g_flip();
+}
+
+// GLYPH and pf8g_print: the SDK's font, every character code, colours, the
+// draw palette, the camera and the screen's edges.
+static void t_glyph(void)
+{
+    pf8g_vram_write(PF8G_FONT_BASE, pf8_font_data, sizeof pf8_font_data);
+    pf8g_cls(0);
+    pf8g_set_color(7);
+    pf8g_print("HELLO, pico-f8!\nThe quick brown fox\njumps over 13 lazy dogs.", 1, 1);
+    for (int code = 0; code < 256; code++) {       // every code, even 0-15 (the font's header)
+        const uint32_t a[2] = {(uint32_t)code, PF8G_CMD_XY((code % 16) * 8, 30 + (code / 16) * 6)};
+        pf8g_set_color(1 + code % 15);
+        raw(PF8G_OP_GLYPH, 2, 0, a);
+    }
+    pf8g_flip();
+    pf8g_cls(1);
+    pf8g_set_color(10);
+    pf8g_print("edge", -5, -3);
+    pf8g_print("edge", 115, 124);
+    pf8g_print("far", -32768, 32760);
+    pf8g_pal(10, 2, PF8G_PAL_DRAW);
+    pf8g_print("recoloured", 20, 40);
+    pf8g_camera(-50, -50);
+    pf8g_print("camera", 0, 0);
+    pf8g_flip();
+}
+
+// A map whose cells use a mix of sprites (some 0, the empty cell), with
+// flags that the layer mask picks from.
+static void load_map(void)
+{
+    static uint8_t map[PF8G_MAP_WIDTH * PF8G_MAP_HEIGHT], flags[256];
+    for (int i = 0; i < (int)sizeof map; i++) map[i] = (uint8_t)((i * 7 + i / 128 * 3) % 5 ? i * 13 + 1 : 0);
+    for (int n = 0; n < 256; n++) flags[n] = (uint8_t)(n * 29);
+    pf8g_vram_write(PF8G_MAP_BASE, map, sizeof map);
+    pf8g_vram_write(PF8G_FLAGS_BASE, flags, sizeof flags);
+}
+
+static void map(int cx, int cy, int w, int h, int sx, int sy, int layers)
+{
+    // Sent directly: the SDK turns sizes of 0 into "to the map edge" and
+    // never sends negative ones, and these tests want both.
+    const uint32_t a[3] = {PF8G_CMD_XY(cx, cy), PF8G_CMD_XY(w, h), PF8G_CMD_XY(sx, sy)};
+    raw(PF8G_OP_MAP, 3, (uint32_t)layers, a);
+}
+
+static void t_map(void)
+{
+    load_sheet();
+    load_map();
+    pf8g_cls(0);
+    map(0, 0, 16, 16, 0, 0, 0);               // a screenful
+    pf8g_flip();
+    pf8g_cls(0);
+    map(3, 2, 5, 4, 10, 10, 0);
+    map(120, 28, 20, 10, 60, 60, 0);          // runs off the map's right and bottom edges
+    map(-3, -2, 6, 5, 0, 70, 0);              // starts left of and above the map
+    map(0, 0, 0, 5, 90, 0, 0);                // width 0: nothing
+    map(0, 0, -4, 5, 90, 0, 0);               // negative width: nothing
+    map(0, 0, 5, -1, 90, 0, 0);
+    map(130, 0, 5, 5, 90, 0, 0);              // wholly off the map
+    map(0, 40, 5, 5, 90, 0, 0);
+    map(0, 0, 128, 32, -500, -100, 0);        // the whole map, mostly off the screen
+    map(-32768, 0, 32767, 3, -32768, 100, 0); // far left: lands on the map's first columns
+    map(0, 0, 4, 4, -30, 120, 0);             // cells partly off the screen
+    pf8g_flip();
+    for (int layers = 1; layers < 256; layers <<= 1) {
+        pf8g_cls(1);
+        map(0, 0, 16, 16, 0, 0, layers);      // only cells whose sprite has a flag in the mask
+        pf8g_flip();
+    }
+    pf8g_cls(0);
+    map(0, 0, 16, 16, 0, 0, 0x81);
+    pf8g_camera(13, -9);
+    pf8g_palt_mask(0x0F0F);
+    pf8g_pal(4, 12, PF8G_PAL_DRAW);
+    map(20, 10, 16, 16, 0, 0, 0);
+    pf8g_flip();
+}
+
+// Everything at random: sprites, text, map, shapes and draw state.
+static void t_draw_random(void)
+{
+    load_sheet();
+    load_map();
+    pf8g_vram_write(PF8G_FONT_BASE, pf8_font_data, sizeof pf8_font_data);
+    rng = 777;
+    for (int frame = 0; frame < 6; frame++) {
+        pf8g_cls(rnd(16));
+        for (int i = 0; i < 50; i++) {
+            switch (rnd(10)) {
+            case 0: pf8g_camera(rnd(60) - 30, rnd(60) - 30); break;
+            case 1: pf8g_pal(rnd(16), rnd(16), rnd(2) ? PF8G_PAL_SCREEN : PF8G_PAL_DRAW); break;
+            case 2: pf8g_palt_mask(rnd(0x10000)); break;
+            case 3: pf8g_set_color(rnd(16)); break;
+            case 4: pf8g_rectfill(rnd(160) - 20, rnd(160) - 20, rnd(160) - 20, rnd(160) - 20); break;
+            case 5: {
+                char text[6];
+                for (int k = 0; k < 5; k++) text[k] = (char)(32 + rnd(95));
+                text[5] = 0;
+                pf8g_print(text, rnd(160) - 20, rnd(160) - 20);
+                break;
+            }
+            case 6: map(rnd(140) - 6, rnd(40) - 4, rnd(20), rnd(20), rnd(160) - 20, rnd(160) - 20,
+                        rnd(3) ? 0 : rnd(256)); break;
+            default: spr(rnd(256), rnd(160) - 20, rnd(160) - 20, 1 + rnd(4), 1 + rnd(4), rnd(2), rnd(2)); break;
+            }
+        }
+        pf8g_flip();
+    }
+}
+
+// Not a test of drawing but a yardstick: each frame does one kind of work,
+// so `gpu_tb -v` shows its cost (FLIP's share is printed apart). The
+// numbers are in docs/planning/milestone2.md 4.5.
+static void t_costs(void)
+{
+    static uint8_t full[PF8G_MAP_WIDTH * PF8G_MAP_HEIGHT];
+    load_sheet();
+    pf8g_vram_write(PF8G_FONT_BASE, pf8_font_data, sizeof pf8_font_data);
+    memset(full, 1, sizeof full);                    // every cell drawn: the worst case
+    pf8g_vram_write(PF8G_MAP_BASE, full, sizeof full);
+    pf8g_palt_mask(0);                               // every pixel written
+    pf8g_flip();                                     // frame 0: FLIP alone
+    spr(1, 0, 0, 1, 1, false, false);
+    pf8g_flip();                                     // frame 1: one 8 x 8 sprite
+    for (int i = 0; i < 100; i++) spr(1 + i, (i % 16) * 8, (i / 16) * 8, 1, 1, false, false);
+    pf8g_flip();                                     // frame 2: 100 sprites
+    spr(0, 0, 0, 16, 16, false, false);
+    pf8g_flip();                                     // frame 3: one sprite covering the screen
+    map(0, 0, 16, 16, 0, 0, 0);
+    pf8g_flip();                                     // frame 4: a screenful of map
+    map(0, 0, 16, 16, 0, 0, 0x01);
+    pf8g_flip();                                     // frame 5: the same with a layer mask
+    map(0, 0, 128, 32, 0, 0, 0);
+    pf8g_flip();                                     // frame 6: the whole map, mostly off screen
+    pf8g_set_color(7);
+    for (int row = 0; row < 21; row++) pf8g_print("0123456789ABCDEFGHIJKLMNOPQRSTUV", 0, row * 6);
+    pf8g_flip();                                     // frame 7: a screenful of text (32 x 21)
+}
+
 // ---- the list of traces --------------------------------------------------------
 
 static const struct {
@@ -316,6 +534,11 @@ static const struct {
     {"vram_write", t_vram_write},
     {"vram_bad", t_vram_bad},
     {"vram_read", t_vram_read},
+    {"spr", t_spr},
+    {"glyph", t_glyph},
+    {"map", t_map},
+    {"draw_random", t_draw_random},
+    {"costs", t_costs},
 };
 
 int main(int argc, char **argv)

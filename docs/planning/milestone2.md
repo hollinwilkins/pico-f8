@@ -1,6 +1,6 @@
 # Milestone 2: the GPU subset in simulation
 
-Status: designed and reviewed; P1–P3 done, P4 in progress; P7 waits for Vivado 2025.2. Research doc
+Status: designed and reviewed; P1–P4 done. Research doc
 [R6](../research/r6-gpu-building-blocks.md) came first (*from user*); this
 design follows from it. M2-I4 waits for Vivado. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -78,8 +78,11 @@ Done when:
 - *From user*, during P3 (M2-Q1): one `VRAM_READ` reads at most 4 096
   bytes; a longer one is an error
   ([gpu-api.md](../gpu-api.md#command-encoding-first-version-subset)).
-- *From user*, at P7: Vivado 2026.2 will not run on Linux with the free
-  licence tier, so the FPGA build uses Vivado 2025.2 instead.
+- *From user*, at P7: the FPGA build uses Vivado 2026.2 with the free
+  BASIC licence tier. AMD's licence file mixes BASIC, ALVEO and untiered
+  entries, and 2026.2 refuses to start with that mix (error
+  `Common 17-3969`). Keep only the `License_Tier:BASIC` entries and the
+  `Vivado_Basic_Package` line in `~/.Xilinx/Xilinx.lic`.
 - *From research* ([R6](../research/r6-gpu-building-blocks.md)): the FIFO
   connection works; choosing a command costs about 2 cycles with tests on
   wires; drawing costs 3–5 cycles per pixel; a game frame needs about 10%
@@ -94,10 +97,10 @@ In order. Each phase ends with tests that pass against the reference model.
 | P1 harness, command reader, `CLS`, `FLIP` | Done: 4 traces match | `hw/gpu/` |
 | P2 draw state and rectangles | Done: 9 traces match | `hw/gpu/` |
 | P3 `VRAM_WRITE` and `VRAM_READ` | Done: 13 tests match; read limit (M2-Q1) added | `hw/gpu/` |
-| P4 sprites, text and the map | Not started | |
+| P4 sprites, text and the map | Done: 17 traces match; 9 mutations caught | `hw/gpu/`, `cmake/check_calyx_sv.py` |
 | P5 random and malformed commands | Not started | |
 | P6 the whole game | Not started | |
-| P7 FPGA build check | Waiting for Vivado | |
+| P7 FPGA build check | Not started; Vivado 2026.2 installed | |
 
 ### 3.1 P1: harness, command reader, CLS and FLIP
 
@@ -139,6 +142,22 @@ In order. Each phase ends with tests that pass against the reference model.
   ([4.5](#45-commands-with-loops-of-their-own)).
 - Tests: each with the camera, palettes and transparency changed.
 
+Changed in P4 (*from Claude, tentative*):
+
+- **Two-way choices use a mux cell.** The Calyx compiler sometimes drops a
+  continuous wire's driver when the wire has two guarded assignments
+  (`w = c ? a`, `w = !c ? b`): the SystemVerilog reads the wire but nothing
+  drives it, so it is always 0, and sprites drew from the sheet's first
+  column. Every such choice is now one `std_mux` cell (`mux()` in
+  `gpu.py`). A build check, `cmake/check_calyx_sv.py`, fails the build if
+  the generated SystemVerilog reads a `std_wire` that is never driven.
+- **`GLYPH` reads its font byte for every pixel,** the same three steps as
+  `SPRITE` (read the source, read the screen, write), instead of once per
+  row. One pixel path for both modes is simpler, and text is cheap enough
+  either way ([4.5](#45-commands-with-loops-of-their-own)).
+- **A `costs` trace and `gpu_tb -v`** measure each kind of drawing on its
+  own (the numbers in 4.4 and 4.5).
+
 ### 3.5 P5: random and malformed commands
 
 - Random traces: thousands of random commands with random arguments, each
@@ -159,8 +178,9 @@ In order. Each phase ends with tests that pass against the reference model.
 
 ### 3.7 P7: FPGA build check
 
-Needs Vivado, which the owner is getting now (*from user*). Can run as soon
-as Vivado is installed, alongside any other phase.
+Uses Vivado 2026.2, now installed (*from user*;
+[section 2](#2-decisions-this-milestone-starts-from)). Can run alongside
+any other phase.
 
 - Build `pf8_gpu.sv` alone for the KV260's FPGA, asking for 100 MHz:
   does it meet the clock, and how much of the FPGA does it use
@@ -279,7 +299,7 @@ Changed in P2 (*from Claude, tentative*):
    colour on the rectangle's edge, nothing inside. `SPRITE`: read the
    sheet byte and take the pixel's half; nothing if the source is off the
    sheet. `GLYPH`: the current colour where the font row's bit is set
-   (the row byte is read once, at the start of each row).
+   (the row byte is read for every pixel; see P4's changes).
 2. **Transparency.** `SPRITE` only: drop the pixel if its source colour is
    marked transparent. This comes before the palette, as in PICO-8.
 3. **Screen position.** The camera is subtracted when the job is set up,
@@ -295,7 +315,8 @@ timing keeps the walker simple and lets Calyx schedule it without waiting.
 P2's walker has the last two steps only: *measured*, 3 cycles a pixel and
 3 a row (50 328 cycles for a full-screen `RECTFILL`); a one-pixel
 rectangle takes 36 cycles from header to finish. P4's source read adds one
-cycle a pixel.
+cycle a pixel: *measured*, a 128 × 128 sprite takes 66 712 cycles (about 4
+a pixel), and an 8 × 8 sprite or one character 352 from header to finish.
 
 ### 4.5 Commands with loops of their own
 
@@ -303,7 +324,8 @@ cycle a pixel.
 |---|---|---|
 | `CLS` | Write `c | c << 4` to each of the screen's 8 192 bytes; one write per step | *measured* in P1: about 16 400 (2 per byte) |
 | `FLIP` | Copy the 8 192 screen bytes to the display buffer (read, then write), then copy the screen palette to the display palette and add one to `flips` | *measured* in P1: 24 593 (3 per byte) ([R6-I1](#5-investigations)) |
-| `MAP` | For each cell of the requested block: skip it if outside the map; read its sprite number; skip 0; if a layer mask is given, read the sprite's flags and skip it unless they match; otherwise run the walker's `SPRITE` mode for one 8 × 8 sprite | about 85 000 for the game's 16 × 16 cells |
+| `MAP` | For each cell of the requested block: skip it if outside the map; read its sprite number; skip 0; if a layer mask is given, read the sprite's flags and skip it unless they match; otherwise run the walker's `SPRITE` mode for one 8 × 8 sprite | *measured* in P4: 87 962 for a screenful (16 × 16 cells, all drawn), about 344 a cell; about 10 a cell the layer mask skips, about 4 a cell off the screen |
+| `GLYPH` (for comparison) | One 8 × 8 walker job per character | *measured* in P4: 352 a character; a screenful of text (32 × 21) 233 868, 14% of a 60 fps frame at 100 MHz |
 | `VRAM_WRITE` | For each data word: take it from the command FIFO and write its bytes, low byte first, stopping at the length | *measured* in P3: about 15 per word |
 | `VRAM_READ` | Read bytes four at a time into a word, low byte first; put each word in the read-back FIFO, waiting if it is full | *measured* in P3: about 21 per word; 34 for one byte |
 
@@ -361,7 +383,9 @@ to keep up to date:
 4. On the first difference it stops and reports the frame, the last
    command, and the first differing address. It also writes both frames
    in the `pf8frame` format, which converts them to PNG.
-5. It counts the GPU's cycles from each `FLIP` to the next.
+5. It counts the GPU's cycles from each `FLIP` to the next; `-v` prints
+   them for every frame. The `costs` trace gives each kind of drawing a
+   frame of its own, so `gpu_tb costs.trace -v` measures them.
 
 **Where traces come from:**
 
@@ -387,6 +411,7 @@ request with `ctest -L long`.
 | `hw/gpu/tests/traces.c` | The trace tool |
 | `hw/gpu/CMakeLists.txt` | Builds it all and declares the tests |
 | `cmake/Calyx.cmake` | The calyx-py → Calyx → Verilator build steps, moved from `hw/sim/` so both use them |
+| `cmake/check_calyx_sv.py` | Fails the build if Calyx's SystemVerilog reads a wire nothing drives (P4) |
 
 The build runs the same way as M1's smoke test: calyx-py writes Calyx, Calyx
 writes SystemVerilog, Verilator builds the test bench, all as CMake build

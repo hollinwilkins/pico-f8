@@ -33,6 +33,21 @@ def build():
     m = prog.component("main")
     this = m.this()
 
+    def mux(name, width, cond, tru, fal):
+        """cond ? tru : fal, always on: Calyx's std_mux cell.
+
+        A wire with two guarded assignments would say the same, but the
+        Calyx compiler sometimes drops such a wire's driver when it inlines
+        wires (found in P4: the sprite sheet address read as 0), so every
+        choice between two values outside a group is a std_mux.
+        """
+        cell = m.cell(name, cb.ast.CompInst("std_mux", [width]))
+        with m.continuous:
+            cell.cond = cond
+            cell.tru = tru
+            cell.fal = fal
+        return cell.out
+
     # ---- ports ------------------------------------------------------------
     # The command FIFO (first-word fall-through, see pf8_fifo.sv).
     m.input("cmd_valid", 1)    # the FIFO has a word
@@ -111,10 +126,7 @@ def build():
 
     # How many argument words go into the a0..a2 registers: all of them,
     # except for VRAM_WRITE, whose data words its own loop takes (P3).
-    to_read = m.wire("to_read", 8)
-    with m.continuous:
-        to_read.in_ = is_op["VRAM_WRITE"] @ cb.const(8, 2)
-        to_read.in_ = ~is_op["VRAM_WRITE"] @ count.out
+    to_read = mux("to_read", 8, is_op["VRAM_WRITE"], cb.const(8, 2), count.out)
 
     # ---- reading words from the FIFO ----------------------------------------------
     # Each of these groups waits while the FIFO is empty (cmd_valid low):
@@ -170,7 +182,7 @@ def build():
     more_args = m.lt(8, "more_args")
     with m.comb_group("more_args_cond") as more_args_cond:
         more_args.left = idx.out
-        more_args.right = to_read.out
+        more_args.right = to_read
     words_left = m.neq(8, "words_left")
     with m.comb_group("words_left_cond") as words_left_cond:
         words_left.left = left.out
@@ -368,7 +380,7 @@ def build():
         transparent.write_en = cb.HI
         set_palt.done = transparent.done
 
-    # ---- the walker: one drawing loop for every shape (P2: RECT, RECTFILL) ---------
+    # ---- the walker: one drawing loop for every shape -----------------------------
     #
     # Positions are 18-bit unsigned numbers in "offset" form, so that every
     # comparison is a plain unsigned one:
@@ -458,19 +470,119 @@ def build():
         cols_left.left = px.out
         cols_left.right = x_last.out
 
+    # -- more jobs (P4): sprites, text, map cells ------------------------------------
+    # Sprite and glyph pixels come from VRAM: the sprite sheet or the font.
+    # src_x0, src_y0 are where on the sprite sheet the job's first pixel
+    # comes from (12 bits: a block of sprites can run 2 040 pixels past the
+    # sheet's edge, and those pixels are dropped).
+    src_x0, src_y0 = m.reg(12, "src_x0"), m.reg(12, "src_y0")
+    flip_x = m.wire("flip_x", 1)        # SPR's flags: read the sheet backwards
+    flip_y = m.wire("flip_y", 1)
+    with m.continuous:
+        flip_x.in_ = (is_op["SPR"] & bits("flag_flip_x", hdr.out, 32, 0, 0)) @ cb.HI
+        flip_y.in_ = (is_op["SPR"] & bits("flag_flip_y", hdr.out, 32, 1, 1)) @ cb.HI
+
+    def sheet_origin(name, n8):
+        """Sprite n's top-left pixel on the sheet: column n % 16, row n / 16 (R1-U7)."""
+        x = pad(f"{name}_x", cat(f"{name}_x8", bits(f"{name}_col", n8, 8, 0, 3), 4, cb.const(3, 0), 3), 7, 12)
+        y = pad(f"{name}_y", cat(f"{name}_y8", bits(f"{name}_row", n8, 8, 4, 7), 4, cb.const(3, 0), 3), 7, 12)
+        return x, y
+
+    # SPR: arg0 = n (bits 7:0), w (15:8), h (23:16) in sprites; arg1 = x, y,
+    # which are rx1, ry1 above. The block is 8w x 8h pixels.
+    spr_n = bits("spr_n", args[0].out, 32, 0, 7)
+    spr_w_px = pad("spr_w_px", cat("spr_w8", bits("spr_w", args[0].out, 32, 8, 15), 8, cb.const(3, 0), 3), 11, 18)
+    spr_h_px = pad("spr_h_px", cat("spr_h8", bits("spr_h", args[0].out, 32, 16, 23), 8, cb.const(3, 0), 3), 11, 18)
+    spr_last_x = op2("sub", 18, "spr_last_x", spr_w_px, cb.const(18, 1))   # 8w - 1
+    spr_last_y = op2("sub", 18, "spr_last_y", spr_h_px, cb.const(18, 1))
+    spr_sheet_x, spr_sheet_y = sheet_origin("spr_sheet", spr_n)
+    with m.group("spr_job") as spr_job:
+        ex0.in_ = rx1
+        ex1.in_ = op2("add", 18, "spr_ex1", rx1, spr_last_x)
+        ey0.in_ = ry1
+        ey1.in_ = op2("add", 18, "spr_ey1", ry1, spr_last_y)
+        # Flipped: the first pixel comes from the block's far edge on the sheet.
+        src_x0.in_ = ~flip_x.out @ spr_sheet_x
+        src_x0.in_ = flip_x.out @ op2("add", 12, "spr_src_x_end", spr_sheet_x,
+                                      bits("spr_last_x12", spr_last_x, 18, 0, 11))
+        src_y0.in_ = ~flip_y.out @ spr_sheet_y
+        src_y0.in_ = flip_y.out @ op2("add", 12, "spr_src_y_end", spr_sheet_y,
+                                      bits("spr_last_y12", spr_last_y, 18, 0, 11))
+        for r in (ex0, ex1, ey0, ey1, src_x0, src_y0):
+            r.write_en = cb.HI
+        spr_job.done = ex0.done
+
+    # GLYPH: arg0 = character code, arg1 = x, y. An 8 x 8 job; its pixels'
+    # bits come from the font in VRAM.
+    with m.group("glyph_job") as glyph_job:
+        ex0.in_ = rx1
+        ex1.in_ = op2("add", 18, "glyph_ex1", rx1, cb.const(18, 7))
+        ey0.in_ = ry1
+        ey1.in_ = op2("add", 18, "glyph_ey1", ry1, cb.const(18, 7))
+        for r in (ex0, ex1, ey0, ey1):
+            r.write_en = cb.HI
+        glyph_job.done = ex0.done
+
+    # The walker's modes, from the opcode still in hdr.
+    sprite_mode = m.wire("sprite_mode", 1)     # SPR, and MAP's cells
+    needs_src = m.wire("needs_src", 1)         # pixels read VRAM first: sprites and text
+    with m.continuous:
+        sprite_mode.in_ = (is_op["SPR"] | is_op["MAP"]) @ cb.HI
+        needs_src.in_ = (is_op["SPR"] | is_op["MAP"] | is_op["GLYPH"]) @ cb.HI
+
     # -- one pixel ----------------------------------------------------------------
-    # Is it drawn? RECTFILL: always. RECT: only on the rectangle's edge.
-    # (The mode is the command's own opcode, still in hdr.)
     px_pos = cat("px_pos", cb.const(10, ON_SCREEN_LO >> 8), 10, px.out, 8)
     py_pos = cat("py_pos", cb.const(10, ON_SCREEN_LO >> 8), 10, py.out, 8)
+
+    # Where the pixel is within its job: 0 at the job's left / top edge.
+    # Never more than 2 039, so 12 bits.
+    dx = bits("dx", op2("sub", 18, "dx18", px_pos, ex0.out), 18, 0, 11)
+    dy = bits("dy", op2("sub", 18, "dy18", py_pos, ey0.out), 18, 0, 11)
+
+    # Its source pixel on the sprite sheet, forwards or backwards.
+    sheet_x = mux("sheet_x", 12, flip_x.out, op2("sub", 12, "sheet_x_back", src_x0.out, dx),
+                  op2("add", 12, "sheet_x_fwd", src_x0.out, dx))
+    sheet_y = mux("sheet_y", 12, flip_y.out, op2("sub", 12, "sheet_y_back", src_y0.out, dy),
+                  op2("add", 12, "sheet_y_fwd", src_y0.out, dy))
+    off_sheet = (op2("ge", 12, "off_sheet_x", sheet_x, cb.const(12, 128)) |
+                 op2("ge", 12, "off_sheet_y", sheet_y, cb.const(12, 128)))
+
+    # The source byte's address. Sprite sheet at 0x0000, 64 bytes a row:
+    # {3'b000, y[6:0], x[6:1]}. Font: 0x5600 + 8 * code + row.
+    sheet_addr = cat("sheet_addr", cb.const(3, CONST["SPRITE_BASE"] >> 13), 3,
+                     cat("sheet_addr_lo", bits("sheet_row", sheet_y, 12, 0, 6), 7,
+                         bits("sheet_byte", sheet_x, 12, 1, 6), 6), 13)
+    font_addr = op2("add", 16, "font_addr", cb.const(16, CONST["FONT_BASE"]),
+                    pad("font_off", cat("font_off11", bits("glyph_code", args[0].out, 32, 0, 7), 8,
+                                        bits("glyph_row", dy, 12, 0, 2), 3), 11, 16))
+    src_addr = mux("src_addr", 16, sprite_mode.out, sheet_addr, font_addr)
+    src_byte = m.reg(8, "src_byte")
+
+    # The sprite pixel's colour: the half of the byte its x picks.
+    sheet_odd = bits("sheet_odd", sheet_x, 12, 0, 0)
+    sprite_col = mux("sprite_col", 4, sheet_odd, bits("src_hi", src_byte.out, 8, 4, 7),
+                     bits("src_lo", src_byte.out, 8, 0, 3))
+    # Transparent? Colour c is bit 15 - c of the mask (R1-U5): shift left by c, look at bit 15.
+    is_transparent = bits("is_transparent",
+                          op2("lsh", 16, "palt_shift", transparent.out, pad("sprite_col16", sprite_col, 4, 16)),
+                          16, 15, 15)
+    # A glyph pixel is drawn where its font row's bit is set; bit 0 is the left pixel.
+    glyph_bit = bits("glyph_bit", op2("rsh", 8, "glyph_shift", src_byte.out,
+                                      pad("glyph_col", bits("glyph_dx", dx, 12, 0, 2), 3, 8)), 8, 0, 0)
+
+    # Is it drawn? RECTFILL: always. RECT: on the edge. SPR, MAP: on the sheet
+    # and not transparent. GLYPH: where the font bit is set.
     on_edge = (op2("eq", 18, "on_left", px_pos, ex0.out) | op2("eq", 18, "on_right", px_pos, ex1.out) |
                op2("eq", 18, "on_top", py_pos, ey0.out) | op2("eq", 18, "on_bottom", py_pos, ey1.out))
     draw = m.wire("draw", 1)
     with m.continuous:
-        draw.in_ = (is_op["RECTFILL"] | (is_op["RECT"] & on_edge)) @ cb.HI
+        draw.in_ = (is_op["RECTFILL"] | (is_op["RECT"] & on_edge) |
+                    (sprite_mode.out & ~off_sheet & ~is_transparent) |
+                    (is_op["GLYPH"] & glyph_bit)) @ cb.HI
 
-    # Its colour: the current colour, through the draw palette.
-    src_col = pen.out
+    # Its colour: the sprite's own colour or the current colour, through the
+    # draw palette (after the transparency test, as in PICO-8).
+    src_col = mux("src_col", 4, sprite_mode.out, sprite_col, pen.out)
     pal_out = op2("rsh", 64, "pal_lookup", draw_pal.out, nibble_shift("src_shift", src_col))
     pix = bits("pix", pal_out, 64, 0, 3)
 
@@ -485,11 +597,18 @@ def build():
     with_lo = op2("or_", 8, "with_lo", op2("and_", 8, "keep_hi", old, cb.const(8, 0xF0)),
                   pad("pix_lo", pix, 4, 8))
 
-    # Two one-cycle steps: read the screen byte, then write it back with this
-    # pixel's half replaced. A pixel that is not drawn keeps the write off.
+    # The steps, one cycle each: [read the source byte], read the screen byte
+    # (keeping the source byte, which VRAM's output still holds), then write
+    # the screen byte back with this pixel's half replaced. A pixel that is
+    # not drawn keeps the write off. Shapes skip the first step.
+    with m.static_group("pix_src", 1):
+        vram.addr0 = src_addr
+        vram.content_en = cb.HI
     with m.static_group("pix_read", 1):
         vram.addr0 = pix_addr
         vram.content_en = cb.HI
+        src_byte.in_ = vram.read_data
+        src_byte.write_en = cb.HI
     px_next = op2("add", 8, "px_next", px.out, cb.const(8, 1))
     with m.static_group("pix_write", 1):
         vram.addr0 = pix_addr
@@ -500,13 +619,160 @@ def build():
         px.in_ = px_next
         px.write_en = cb.HI
 
+    def cols(body):
+        return cb.while_with(cb.CellAndGroup(cols_left, cols_left_cond), body)
+
     walk = cb.if_(job_visible.out, [
         walk_start,
         cb.while_with(cb.CellAndGroup(rows_left, rows_left_cond), [
             row_start,
-            cb.while_with(cb.CellAndGroup(cols_left, cols_left_cond),
-                          cb.static_seq(m.get_group("pix_read"), m.get_group("pix_write"))),
+            cb.if_(needs_src.out,
+                   cols(cb.static_seq(m.get_group("pix_src"), m.get_group("pix_read"), m.get_group("pix_write"))),
+                   cols(cb.static_seq(m.get_group("pix_read"), m.get_group("pix_write")))),
             row_next,
+        ]),
+    ])
+
+    # ---- MAP (P4): one sprite job per map cell -----------------------------------------
+    # arg0 = first cell (x, y), arg1 = size in cells (w, h), arg2 = screen x, y;
+    # flags 7:0 = layer mask. The map is 128 x 32 cells at 0x2000, one byte
+    # (a sprite number) each; 0 is an empty cell.
+    #
+    # Only cells inside the map are visited: columns max(cx0, 0) ..
+    # min(cx0 + w - 1, 127), rows likewise up to 31. Cell coordinates use
+    # the same offset form as positions (c ^ 0x8000), so cell 0 is 0x8000.
+    map_cx0 = offset("map_cx0", bits("a0_cx", args[0].out, 32, 0, 15))
+    map_cy0 = offset("map_cy0", bits("a0_cy", args[0].out, 32, 16, 31))
+    map_w = bits("map_w", args[1].out, 32, 0, 15)
+    map_h = bits("map_h", args[1].out, 32, 16, 31)
+
+    def cell_range(name, c0, size16, last_cell):
+        size_pos = (~bits(f"{name}_neg", size16, 16, 15, 15) &
+                    op2("neq", 16, f"{name}_nonzero", size16, cb.const(16, 0)))
+        end = op2("sub", 18, f"{name}_end", op2("add", 18, f"{name}_past", c0, pad(f"{name}_size18", size16, 16, 18)),
+                  cb.const(18, 1))
+        below = op2("lt", 18, f"{name}_below", c0, cb.const(18, 0x8000))
+        above = op2("gt", 18, f"{name}_above", end, cb.const(18, 0x8000 + last_cell))
+        first = mux(f"{name}_first", 18, below, cb.const(18, 0x8000), c0)
+        last = mux(f"{name}_last", 18, above, cb.const(18, 0x8000 + last_cell), end)
+        return size_pos, first, last
+
+    mx_pos, mx_first, mx_last = cell_range("mx", map_cx0, map_w, 127)
+    my_pos, my_first, my_last = cell_range("my", map_cy0, map_h, 31)
+    map_any = m.wire("map_any", 1)
+    with m.continuous:
+        map_any.in_ = (mx_pos & my_pos & op2("le", 18, "mx_some", mx_first, mx_last) &
+                       op2("le", 18, "my_some", my_first, my_last)) @ cb.HI
+
+    # The first visited cell's screen position: screen x + 8 * (first - cx0).
+    # 21 bits: a block can start up to 32 895 cells left of the map.
+    def first_cell_pos(name, coord16, bias, first, c0):
+        skip8 = cat(f"{name}_skip8", op2("sub", 18, f"{name}_skip", first, c0), 18, cb.const(3, 0), 3)
+        return op2("add", 21, name, pad(f"{name}_scr", screen_pos(f"{name}_s", coord16, bias), 18, 21), skip8)
+
+    mpx_first = first_cell_pos("mpx_first", bits("a2_x", args[2].out, 32, 0, 15), cam_x_bias, mx_first, map_cx0)
+    mpy_first = first_cell_pos("mpy_first", bits("a2_y", args[2].out, 32, 16, 31), cam_y_bias, my_first, map_cy0)
+
+    # Map loop registers: the cell (mcx, mcy) and its screen position (mpx, mpy).
+    mcx, mcy = m.reg(8, "mcx"), m.reg(8, "mcy")
+    mpx, mpy = m.reg(21, "mpx"), m.reg(21, "mpy")
+    cell_n, cell_flags = m.reg(8, "cell_n"), m.reg(8, "cell_flags")
+    with m.group("map_rows_start") as map_rows_start:
+        mcy.in_ = bits("my_first_row", my_first, 18, 0, 7)
+        mcy.write_en = cb.HI
+        mpy.in_ = mpy_first
+        mpy.write_en = cb.HI
+        map_rows_start.done = mcy.done
+    with m.group("map_row_start") as map_row_start:
+        mcx.in_ = bits("mx_first_col", mx_first, 18, 0, 7)
+        mcx.write_en = cb.HI
+        mpx.in_ = mpx_first
+        mpx.write_en = cb.HI
+        map_row_start.done = mcx.done
+    with m.group("map_cell_next") as map_cell_next:
+        mcx.in_ = op2("add", 8, "mcx_next", mcx.out, cb.const(8, 1))
+        mcx.write_en = cb.HI
+        mpx.in_ = op2("add", 21, "mpx_next", mpx.out, cb.const(21, 8))
+        mpx.write_en = cb.HI
+        map_cell_next.done = mcx.done
+    with m.group("map_row_next") as map_row_next:
+        mcy.in_ = op2("add", 8, "mcy_next", mcy.out, cb.const(8, 1))
+        mcy.write_en = cb.HI
+        mpy.in_ = op2("add", 21, "mpy_next", mpy.out, cb.const(21, 8))
+        mpy.write_en = cb.HI
+        map_row_next.done = mcy.done
+    map_rows_left = m.le(8, "map_rows_left")
+    with m.comb_group("map_rows_left_cond") as map_rows_left_cond:
+        map_rows_left.left = mcy.out
+        map_rows_left.right = bits("my_last_row", my_last, 18, 0, 7)
+    map_cols_left = m.le(8, "map_cols_left")
+    with m.comb_group("map_cols_left_cond") as map_cols_left_cond:
+        map_cols_left.left = mcx.out
+        map_cols_left.right = bits("mx_last_col", mx_last, 18, 0, 7)
+
+    # A cell can show only if some of its 8 x 8 pixels are on the screen:
+    # position between 0x10000 - 7 and 0x1007F. Others are skipped without
+    # reading the map, which saves time and changes nothing.
+    cell_visible = m.wire("cell_visible", 1)
+    with m.continuous:
+        cell_visible.in_ = (op2("ge", 21, "cell_x_lo", mpx.out, cb.const(21, ON_SCREEN_LO - 7)) &
+                            op2("le", 21, "cell_x_hi", mpx.out, cb.const(21, ON_SCREEN_HI)) &
+                            op2("ge", 21, "cell_y_lo", mpy.out, cb.const(21, ON_SCREEN_LO - 7)) &
+                            op2("le", 21, "cell_y_hi", mpy.out, cb.const(21, ON_SCREEN_HI))) @ cb.HI
+
+    # Read the cell's sprite number: 0x2000 + 128 * y + x = {3'b001, y[4:0]... }
+    map_addr = cat("map_addr", cb.const(4, CONST["MAP_BASE"] >> 12), 4,
+                   cat("map_addr_lo", bits("mcy_row", mcy.out, 8, 0, 4), 5, bits("mcx_col", mcx.out, 8, 0, 6), 7), 12)
+    with m.static_group("map_ask", 1):
+        vram.addr0 = map_addr
+        vram.content_en = cb.HI
+    with m.static_group("map_take", 1):
+        cell_n.in_ = vram.read_data
+        cell_n.write_en = cb.HI
+    # With a layer mask, also read the sprite's flags byte (0x3000 + n): the
+    # cell is drawn only if they share a bit with the mask.
+    flags_addr = cat("flags_addr", cb.const(8, CONST["FLAGS_BASE"] >> 8), 8, cell_n.out, 8)
+    with m.static_group("flags_ask", 1):
+        vram.addr0 = flags_addr
+        vram.content_en = cb.HI
+    with m.static_group("flags_take", 1):
+        cell_flags.in_ = vram.read_data
+        cell_flags.write_en = cb.HI
+    layers = bits("layers", hdr.out, 32, 0, 7)
+    layers_set = op2("neq", 8, "layers_set", layers, cb.const(8, 0))
+    cell_drawn = m.wire("cell_drawn", 1)
+    with m.continuous:
+        cell_drawn.in_ = (op2("neq", 8, "cell_used", cell_n.out, cb.const(8, 0)) &
+                          (~layers_set | op2("neq", 8, "cell_layer",
+                                             op2("and_", 8, "cell_layers", cell_flags.out, layers),
+                                             cb.const(8, 0)))) @ cb.HI
+
+    # The cell's sprite job: one 8 x 8 sprite at the cell's position.
+    cell_sheet_x, cell_sheet_y = sheet_origin("cell_sheet", cell_n.out)
+    with m.group("cell_job") as cell_job:
+        ex0.in_ = bits("mpx18", mpx.out, 21, 0, 17)
+        ex1.in_ = op2("add", 18, "cell_ex1", bits("mpx18b", mpx.out, 21, 0, 17), cb.const(18, 7))
+        ey0.in_ = bits("mpy18", mpy.out, 21, 0, 17)
+        ey1.in_ = op2("add", 18, "cell_ey1", bits("mpy18b", mpy.out, 21, 0, 17), cb.const(18, 7))
+        src_x0.in_ = cell_sheet_x
+        src_y0.in_ = cell_sheet_y
+        for r in (ex0, ex1, ey0, ey1, src_x0, src_y0):
+            r.write_en = cb.HI
+        cell_job.done = ex0.done
+
+    draw_map = cb.if_(map_any.out, [
+        map_rows_start,
+        cb.while_with(cb.CellAndGroup(map_rows_left, map_rows_left_cond), [
+            map_row_start,
+            cb.while_with(cb.CellAndGroup(map_cols_left, map_cols_left_cond), [
+                cb.if_(cell_visible.out, [
+                    cb.static_seq(m.get_group("map_ask"), m.get_group("map_take")),
+                    cb.if_(layers_set, cb.static_seq(m.get_group("flags_ask"), m.get_group("flags_take"))),
+                    cb.if_(cell_drawn.out, [cell_job, walk]),
+                ]),
+                map_cell_next,
+            ]),
+            map_row_next,
         ]),
     ])
 
@@ -639,9 +905,15 @@ def build():
         "PAL": set_pal,
         "PAL_RESET": pal_reset,
         "PALT": set_palt,
-        "RECT RECTFILL": [rect_job, walk],
+        # One branch for every shape: set up its job, then run the walker,
+        # whose mode is the opcode itself.
+        "RECT RECTFILL SPR GLYPH": [
+            cb.if_(is_op["SPR"], spr_job, cb.if_(is_op["GLYPH"], glyph_job, rect_job)),
+            walk,
+        ],
+        "MAP": draw_map,
         "VRAM_WRITE": vram_write,
-        "VRAM_READ": vram_read,   # one branch for both: the walker's mode is the opcode
+        "VRAM_READ": vram_read,
     }
     run = cb.ast.Empty()
     for names, body in reversed(list(handlers.items())):

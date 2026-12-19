@@ -30,7 +30,8 @@ function(calyx_to_sv out py)
         COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CALYX_ROOT}/calyx-py"
                 "${Python3_EXECUTABLE}" "${py}" > "${futil}"
         COMMAND "${CALYX}" -l "${CALYX_ROOT}" "${futil}" -b verilog --synthesis -p external -o "${out}"
-        DEPENDS "${py}" ${ARG_DEPENDS}
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/cmake/check_calyx_sv.py" "${out}"
+        DEPENDS "${py}" ${ARG_DEPENDS} "${PROJECT_SOURCE_DIR}/cmake/check_calyx_sv.py"
         COMMENT "Calyx: ${stem}")
 endfunction()
 
