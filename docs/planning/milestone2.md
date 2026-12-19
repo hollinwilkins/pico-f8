@@ -1,6 +1,6 @@
 # Milestone 2: the GPU subset in simulation
 
-Status: designed and reviewed; P1 in progress. Research doc
+Status: designed and reviewed; P1 done, P2 next. Research doc
 [R6](../research/r6-gpu-building-blocks.md) came first (*from user*); this
 design follows from it. M2-I4 waits for Vivado. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -86,7 +86,7 @@ In order. Each phase ends with tests that pass against the reference model.
 
 | Phase | Status | Where |
 |---|---|---|
-| P1 harness, command reader, `CLS`, `FLIP` | Not started | `hw/gpu/` |
+| P1 harness, command reader, `CLS`, `FLIP` | Done: 4 traces match | `hw/gpu/` |
 | P2 draw state and rectangles | Not started | |
 | P3 `VRAM_WRITE` and `VRAM_READ` | Not started | |
 | P4 sprites, text and the map | Not started | |
@@ -280,10 +280,10 @@ at about 4 cycles a pixel plus a few per row.
 
 ### 4.5 Commands with loops of their own
 
-| Command | Loop | Cycles (estimate) |
+| Command | Loop | Cycles (estimate, or *measured*) |
 |---|---|---|
-| `CLS` | Write `c | c << 4` to each of the screen's 8 192 bytes; one write per step | about 17 500 |
-| `FLIP` | Copy the 8 192 screen bytes to the display buffer (read, then write), then copy the screen palette to the display palette and add one to `flips` | about 25 000 ([R6-I1](#5-investigations)) |
+| `CLS` | Write `c | c << 4` to each of the screen's 8 192 bytes; one write per step | *measured* in P1: about 16 400 (2 per byte) |
+| `FLIP` | Copy the 8 192 screen bytes to the display buffer (read, then write), then copy the screen palette to the display palette and add one to `flips` | *measured* in P1: 24 593 (3 per byte) ([R6-I1](#5-investigations)) |
 | `MAP` | For each cell of the requested block: skip it if outside the map; read its sprite number; skip 0; if a layer mask is given, read the sprite's flags and skip it unless they match; otherwise run the walker's `SPRITE` mode for one 8 × 8 sprite | about 85 000 for the game's 16 × 16 cells |
 | `VRAM_WRITE` | For each data word: take it from the command FIFO and write its bytes, low byte first, stopping at the length | about 8 per word |
 | `VRAM_READ` | Read bytes four at a time into a word, low byte first; put each word in the read-back FIFO, waiting if it is full | about 6 per word |
@@ -358,7 +358,7 @@ still be rerun as written.
 | M2-I2 | Cost of choosing commands and drawing pixels | Done: about 2 cycles to choose; 3–5 per pixel ([R6 6–7](../research/r6-gpu-building-blocks.md#6-choosing-between-commands-m2-i2)) |
 | M2-I3 | Calyx, Verilator and simulation speed | Done: falls with design size; the whole play-through takes minutes ([R6 8](../research/r6-gpu-building-blocks.md#8-tool-and-simulation-speed-m2-i3)) |
 | M2-I4 | Build for the FPGA: clock speed and size ([R2-I1](../research/r2-calyx-filament.md#9-not-yet-answered), [R2-I2](../research/r2-calyx-filament.md#9-not-yet-answered)) | Waiting for Vivado; [P7](#37-p7-fpga-build-check) |
-| R6-I1 | Measure `FLIP`'s copy | In [P1](#31-p1-harness-command-reader-cls-and-flip) |
+| R6-I1 | Measure `FLIP`'s copy | Done in [P1](#31-p1-harness-command-reader-cls-and-flip): 24 593 cycles, 0.25 ms at 100 MHz; overlapping the read and write would save a third, not needed for the budget |
 
 ## 6. Open questions
 

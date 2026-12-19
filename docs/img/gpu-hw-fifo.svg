@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="360" viewBox="0 0 900 360" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="900" height="360" fill="#fff"/>
+<rect x="210" y="130" width="64" height="46" fill="#fff" stroke="#555"/>
+<text x="242.0" y="120" text-anchor="middle" font-size="12" fill="#666">0</text>
+<rect x="274" y="130" width="64" height="46" fill="#fff" stroke="#555"/>
+<text x="306.0" y="120" text-anchor="middle" font-size="12" fill="#666">1</text>
+<rect x="338" y="130" width="64" height="46" fill="#d6e6ff" stroke="#2b5fb3"/>
+<text x="370.0" y="120" text-anchor="middle" font-size="12" fill="#666">2</text>
+<text x="370.0" y="158" text-anchor="middle">w0</text>
+<rect x="402" y="130" width="64" height="46" fill="#d6e6ff" stroke="#2b5fb3"/>
+<text x="434.0" y="120" text-anchor="middle" font-size="12" fill="#666">3</text>
+<text x="434.0" y="158" text-anchor="middle">w1</text>
+<rect x="466" y="130" width="64" height="46" fill="#d6e6ff" stroke="#2b5fb3"/>
+<text x="498.0" y="120" text-anchor="middle" font-size="12" fill="#666">4</text>
+<text x="498.0" y="158" text-anchor="middle">w2</text>
+<rect x="530" y="130" width="64" height="46" fill="#fff" stroke="#555"/>
+<text x="562.0" y="120" text-anchor="middle" font-size="12" fill="#666">5</text>
+<rect x="594" y="130" width="64" height="46" fill="#fff" stroke="#555"/>
+<text x="626.0" y="120" text-anchor="middle" font-size="12" fill="#666">6</text>
+<rect x="658" y="130" width="64" height="46" fill="#fff" stroke="#555"/>
+<text x="690.0" y="120" text-anchor="middle" font-size="12" fill="#666">7</text>
+<text x="466" y="98" text-anchor="middle" font-size="13" fill="#666">mem: slot number (512 slots in pf8_fifo; 8 drawn)</text>
+<line x1="370.0" y1="222" x2="370.0" y2="180" stroke="#333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="370.0" y="240" text-anchor="middle" font-weight="bold">rd</text>
+<text x="370.0" y="258" text-anchor="middle" font-size="12" fill="#444">oldest word: pop_data</text>
+<line x1="562.0" y1="222" x2="562.0" y2="180" stroke="#333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="562.0" y="240" text-anchor="middle" font-weight="bold">wr</text>
+<text x="562.0" y="258" text-anchor="middle" font-size="12" fill="#444">next push goes here</text>
+<path d="M722,153.0 h24 v-100 H186 v100 h20" fill="none" stroke="#888" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<text x="466" y="80" text-anchor="middle" font-size="12" fill="#888"></text>
+<text x="752" y="48" font-size="12" fill="#888">after slot 7 comes slot 0</text>
+<text x="20" y="150" font-size="13">push, push_data</text>
+<text x="20" y="168" font-size="12" fill="#444">(from the CPU)</text>
+<text x="792" y="150" font-size="13">pop_data, empty</text>
+<text x="792" y="168" font-size="12" fill="#444">(to the core)</text>
+<text x="20" y="296" font-size="13">push: write mem[wr], then wr + 1.  pop: rd + 1.  Both can happen in the same cycle.</text>
+<text x="20" y="318" font-size="13">empty when wr = rd.  Full when they point at the same slot but have gone round a different number of times:</text>
+<text x="20" y="340" font-size="13">each pointer has one extra bit that flips every time it goes round, so full = same slot, different extra bit.</text>
+</svg>

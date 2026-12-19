@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="462" viewBox="0 0 860 462" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="860" height="462" fill="#fff"/>
+<text x="226" y="85" text-anchor="end">clk</text>
+<text x="226" y="131" text-anchor="end">cmd_valid (FIFO not empty)</text>
+<text x="226" y="177" text-anchor="end">cmd_data (oldest word)</text>
+<text x="226" y="223" text-anchor="end">read_header running</text>
+<text x="226" y="269" text-anchor="end">cmd_pop = hdr.write_en</text>
+<text x="226" y="315" text-anchor="end">hdr</text>
+<text x="226" y="361" text-anchor="end">hdr.done</text>
+<text x="226" y="407" text-anchor="end">idle</text>
+<line x1="360" y1="55" x2="360" y2="420" stroke="#c33" stroke-dasharray="4 3"/>
+<line x1="480" y1="55" x2="480" y2="420" stroke="#c33" stroke-dasharray="4 3"/>
+<line x1="600" y1="55" x2="600" y2="420" stroke="#c33" stroke-dasharray="4 3"/>
+<line x1="720" y1="55" x2="720" y2="420" stroke="#c33" stroke-dasharray="4 3"/>
+<polyline fill="none" stroke="#333" stroke-width="1.5" points="240,92 240,68 300,68 300,92 360,92 360,68 420,68 420,92 480,92 480,68 540,68 540,92 600,92 600,68 660,68 660,92 720,92 720,68 780,68 780,92 840,92"/>
+<polyline fill="none" stroke="#333" stroke-width="2" points="240,138 360,138 360,114 360,114 840,114"/>
+<rect x="360" y="114" width="480" height="24" fill="#333" opacity="0.08"/>
+<polygon fill="#f4f4f4" stroke="#333" stroke-width="1.5" points="240,172 246,160 354,160 360,172 354,184 246,184"/>
+<text x="300" y="177" text-anchor="middle" font-size="13">-</text>
+<polygon fill="#f4f4f4" stroke="#333" stroke-width="1.5" points="360,172 366,160 474,160 480,172 474,184 366,184"/>
+<text x="420" y="177" text-anchor="middle" font-size="13">header</text>
+<polygon fill="#f4f4f4" stroke="#333" stroke-width="1.5" points="480,172 486,160 834,160 840,172 834,184 486,184"/>
+<text x="660" y="177" text-anchor="middle" font-size="13">arg 0</text>
+<polyline fill="none" stroke="#2b5fb3" stroke-width="2" points="240,206 480,206 480,230 480,230 840,230"/>
+<rect x="240" y="206" width="240" height="24" fill="#2b5fb3" opacity="0.08"/>
+<polyline fill="none" stroke="#2b5fb3" stroke-width="2" points="240,276 360,276 360,252 360,252 480,252 480,276 480,276 840,276"/>
+<rect x="360" y="252" width="120" height="24" fill="#2b5fb3" opacity="0.08"/>
+<polygon fill="#f4f4f4" stroke="#333" stroke-width="1.5" points="240,310 246,298 474,298 480,310 474,322 246,322"/>
+<text x="360" y="315" text-anchor="middle" font-size="13">old</text>
+<polygon fill="#f4f4f4" stroke="#333" stroke-width="1.5" points="480,310 486,298 834,298 840,310 834,322 486,322"/>
+<text x="660" y="315" text-anchor="middle" font-size="13">header</text>
+<polyline fill="none" stroke="#2b5fb3" stroke-width="2" points="240,368 480,368 480,344 480,344 600,344 600,368 600,368 840,368"/>
+<rect x="480" y="344" width="120" height="24" fill="#2b5fb3" opacity="0.08"/>
+<polyline fill="none" stroke="#333" stroke-width="2" points="240,390 360,390 360,414 360,414 840,414"/>
+<rect x="240" y="390" width="120" height="24" fill="#333" opacity="0.08"/>
+<text x="300" y="40" text-anchor="middle" font-size="13" fill="#1d4486">1: wait</text>
+<text x="420" y="40" text-anchor="middle" font-size="13" fill="#1d4486">2: take it</text>
+<text x="540" y="40" text-anchor="middle" font-size="13" fill="#1d4486">3: done</text>
+<text x="660" y="40" text-anchor="middle" font-size="13" fill="#1d4486">4: next group</text>
+<text x="780" y="40" text-anchor="middle" font-size="13" fill="#1d4486">5: ...</text>
+<text x="480" y="448" text-anchor="middle" font-size="13" fill="#444">at the edge after cycle 2: hdr stores the header and the FIFO moves on to the next word</text>
+</svg>

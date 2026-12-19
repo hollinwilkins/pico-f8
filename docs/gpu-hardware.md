@@ -1,0 +1,680 @@
+# The pico-f8 GPU hardware: a guide for newcomers
+
+Status: covers milestone 2's first phase (P1): the command reader, `RESET`,
+`CLS` and `FLIP`. Later phases add their parts to this guide. The design and
+its reasons are in [milestone2.md](planning/milestone2.md); this guide
+explains how the hardware works, for a reader who has written software but
+never hardware.
+
+Contents
+
+- [1. How to read this guide](#1-how-to-read-this-guide)
+- [2. Hardware in five minutes](#2-hardware-in-five-minutes)
+  - [2.1 What an FPGA is](#21-what-an-fpga-is)
+  - [2.2 Wires and registers](#22-wires-and-registers)
+  - [2.3 The clock](#23-the-clock)
+  - [2.4 Simulation and the real chip](#24-simulation-and-the-real-chip)
+- [3. The GPU from the outside](#3-the-gpu-from-the-outside)
+- [4. Our SystemVerilog building blocks](#4-our-systemverilog-building-blocks)
+  - [4.1 Reading SystemVerilog](#41-reading-systemverilog)
+  - [4.2 The command FIFO](#42-the-command-fifo)
+  - [4.3 The RAM](#43-the-ram)
+  - [4.4 The top module](#44-the-top-module)
+- [5. Calyx in brief](#5-calyx-in-brief)
+  - [5.1 Why Calyx](#51-why-calyx)
+  - [5.2 Cells, groups and done](#52-cells-groups-and-done)
+  - [5.3 Control: seq, while, if](#53-control-seq-while-if)
+  - [5.4 Static groups](#54-static-groups)
+  - [5.5 calyx-py and the build steps](#55-calyx-py-and-the-build-steps)
+- [6. The core, part by part](#6-the-core-part-by-part)
+  - [6.1 Ports and memories](#61-ports-and-memories)
+  - [6.2 Reading a command](#62-reading-a-command)
+  - [6.3 Checking a command](#63-checking-a-command)
+  - [6.4 Choosing a command](#64-choosing-a-command)
+  - [6.5 RESET](#65-reset)
+  - [6.6 CLS](#66-cls)
+  - [6.7 FLIP](#67-flip)
+  - [6.8 Where the cycles go](#68-where-the-cycles-go)
+- [7. Testing](#7-testing)
+  - [7.1 Traces](#71-traces)
+  - [7.2 The lockstep test bench](#72-the-lockstep-test-bench)
+  - [7.3 Running the tests](#73-running-the-tests)
+  - [7.4 When a test fails](#74-when-a-test-fails)
+- [8. Still to come](#8-still-to-come)
+- [Appendix A. Glossary](#appendix-a-glossary)
+- [Appendix B. Files](#appendix-b-files)
+
+## 1. How to read this guide
+
+Read sections 2 to 5 once, in order: they are the background. Section 6
+then follows one command from the moment its words arrive to the moment
+its pixels are in memory, with the source open beside you:
+
+- [`hw/gpu/rtl/`](../hw/gpu/rtl/): the SystemVerilog parts (section 4).
+- [`hw/gpu/core/gpu.py`](../hw/gpu/core/gpu.py): the Calyx core (section 6).
+- [`hw/gpu/tb/gpu_tb.cpp`](../hw/gpu/tb/gpu_tb.cpp): the test bench
+  (section 7).
+
+Words in *italics* the first time they appear are in the
+[glossary](#appendix-a-glossary).
+
+## 2. Hardware in five minutes
+
+### 2.1 What an FPGA is
+
+A CPU runs a program: one instruction after another, each using the same
+adder, the same registers. An *FPGA* (field-programmable gate array) has no
+program. It is a chip full of small, unconnected parts, and a *bitstream*
+file says how to wire them together. Once loaded, the wiring *is* the
+design: if it has 40 adders, there are 40 adders, all working at the same
+time.
+
+The parts that matter to us, all on the KV260's chip:
+
+| Part | What it does | KV260 has about |
+|---|---|---|
+| LUT (look-up table) | Any small logic function: up to 6 bits in, 1 bit out | 117 000 |
+| Flip-flop | Stores one bit until the next clock edge | 234 000 |
+| Block RAM | A 4.5 KB memory with one or two ports | 144 (≈ 650 KB) |
+| UltraRAM | A larger 36 KB memory | 64 (≈ 2.3 MB) |
+
+Our GPU's memories need about 20 block RAMs (64 KB of VRAM, the 8 KB
+display buffer, the 2 KB command FIFO); its logic should need a few
+thousand LUTs and flip-flops (*estimate*; the FPGA build in P7 measures
+it). The rest is left for the CPU and video output in later milestones.
+
+### 2.2 Wires and registers
+
+Hardware has two kinds of thing, and every design is made from them:
+
+- **Logic on wires** (*combinational logic*). An adder's output is always
+  the sum of its inputs. Change an input and the output follows a moment
+  later, with no step in between. There is no "run the adder": it is
+  always adding.
+- **Registers.** A register holds a value. It only takes a new value at a
+  clock edge, and only when its write-enable input is high. Between edges
+  its output does not change, whatever its input does.
+
+Registers are what make hardware step from one state to the next. The
+pattern is always the same: registers feed logic, logic computes the next
+values, and at the next clock edge the registers take them.
+
+### 2.3 The clock
+
+The *clock* is a signal that goes up and down forever, 100 million times a
+second in our GPU (100 MHz). Every register in the design updates on the
+*rising edge*, when the clock goes from low to high. The time from one
+rising edge to the next is one *cycle* (10 ns at 100 MHz). Hardware speed
+is counted in cycles: "FLIP takes 24 593 cycles" means 0.25 ms.
+
+![Timing diagram: a register's output q changes only at a rising clock edge, and only when write_en is high; at the first edge write_en is low and q keeps 0, at the second it takes 9, later it takes 2](img/gpu-hw-register.svg)
+
+Read diagrams like this one left to right as time. Each row is one signal;
+high is 1, low is 0. A row drawn as a band with a value written in it is a
+number several bits wide (a *bus*). In the diagram the register's input `d`
+changes in the middle of cycles, but its output `q` only changes at a red
+edge, and only where `write_en` was high just before the edge.
+
+Logic between registers must settle within one cycle. The longest chain of
+logic in a design sets how fast its clock can go; P7 checks that ours can
+run at 100 MHz ([milestone2.md 3.7](planning/milestone2.md#37-p7-fpga-build-check)).
+
+### 2.4 Simulation and the real chip
+
+The same SystemVerilog can be run two ways:
+
+- **Simulated** on the PC with *Verilator*, which turns the design into a
+  C++ class. Calling its `eval()` with the clock high is one rising edge. A
+  C++ *test bench* drives the inputs and checks the outputs. This is how
+  all of milestone 2 is tested: fast to rebuild, and every signal and
+  memory can be inspected.
+- **Built for the FPGA** with *Vivado*, AMD's tool. It maps the design onto
+  LUTs, flip-flops and RAMs, places them on the chip, and reports whether
+  the wiring is fast enough for the clock asked for. P7 does this for the
+  GPU on its own; the KV260 runs it in milestone 4.
+
+## 3. The GPU from the outside
+
+![The GPU: the command FIFO feeds the Calyx core, which reads and writes VRAM and copies the screen to the display buffer](planning/img/m2-gpu-blocks.svg)
+
+The GPU is one module, `pf8_gpu`. To the CPU (and the test bench, which
+stands in for the CPU in milestone 2) it is a handful of signals:
+
+| Signal | Direction | Meaning |
+|---|---|---|
+| `clk`, `reset` | in | The clock; `reset` held high puts everything in its starting state |
+| `cmd_push`, `cmd_data` | in | Push one 32-bit command word into the FIFO this cycle |
+| `cmd_full` | out | The FIFO is full; don't push |
+| `idle` | out | Every word pushed so far has been run |
+| `flips` | out | How many frames have finished (`FLIP` commands run) |
+| `errors` | out | How many malformed commands were skipped |
+| `disp_pal` | out | The palette of the frame in the display buffer, for video output (M4) |
+
+The commands are the ones the SDK sends and the reference model runs
+([gpu-api.md](gpu-api.md#command-encoding-first-version-subset)): a header
+word with the opcode, argument count and flags, then the argument words.
+
+Inside are four parts:
+
+- **The command FIFO** ([4.2](#42-the-command-fifo)): a queue of up to 512
+  words, so the CPU can push a burst and get on with its work.
+- **VRAM** ([4.3](#43-the-ram)): 64 KB, one byte per address, laid out like
+  PICO-8's memory. The screen is the 8 KB at `0x6000`, two pixels a byte.
+- **The display buffer**: 8 KB, the last finished frame. `FLIP` copies the
+  screen here; the video output (M4) will read it.
+- **The Calyx core** ([section 6](#6-the-core-part-by-part)): reads
+  commands from the FIFO and runs them.
+
+The first three are small SystemVerilog modules we wrote ourselves; the core
+is written in Calyx.
+
+## 4. Our SystemVerilog building blocks
+
+### 4.1 Reading SystemVerilog
+
+Enough to read our three files:
+
+```systemverilog
+module pf8_ram #(parameter int WIDTH = 8) (   // a module with a parameter
+    input  logic             clk,             // 1-bit input
+    input  logic [WIDTH-1:0] write_data,      // WIDTH-bit input, bits numbered WIDTH-1 down to 0
+    output logic             done
+);
+    logic [7:0] mem[256];          // an array: 256 entries of 8 bits
+    assign x = a + b;              // a wire: x always equals a + b
+    always_ff @(posedge clk) begin // registers: this runs at each rising edge
+        if (reset) done <= 1'b0;   // "<=": takes the new value at the edge
+        else done <= go;
+    end
+endmodule
+```
+
+- `logic [7:0]` is an 8-bit value. `1'b0` is a 1-bit zero; `'0` is all
+  zeros at whatever width is needed.
+- `assign` describes logic on wires ([2.2](#22-wires-and-registers)).
+- Everything assigned inside `always_ff @(posedge clk)` is a register. All
+  of its `<=` assignments happen together at the edge, so the order of the
+  lines does not matter: every right-hand side sees the values from before
+  the edge.
+- A module is used by *instantiating* it, giving it an instance name and
+  connecting its ports: `pf8_fifo #(.WIDTH(32)) cmd_fifo (.clk, .push(cmd_push), ...)`.
+  `.clk` alone is short for `.clk(clk)`.
+
+### 4.2 The command FIFO
+
+[`pf8_fifo.sv`](../hw/gpu/rtl/pf8_fifo.sv) is a *FIFO* (first in, first
+out): a queue. Words go in with `push` and come out in the same order with
+`pop`. It is a ring buffer, the same idea as in software:
+
+![The FIFO as a ring of slots: rd points at the oldest word, which is on pop_data; wr points at the slot the next push writes; after the last slot comes slot 0](img/gpu-hw-fifo.svg)
+
+- `mem` is the ring: 512 slots of 32 bits.
+- `wr` is where the next pushed word goes; `rd` is the oldest word.
+- A push writes `mem[wr]` and moves `wr` on; a pop moves `rd` on. Both
+  happen at the clock edge, and both can happen in the same cycle.
+- Each pointer has one more bit than the slot number needs (10 bits for 512
+  slots). The extra bit flips each time the pointer goes round the ring.
+  When `wr` equals `rd` the FIFO is empty; when they point at the same slot
+  but the extra bits differ, `wr` is a whole lap ahead and the FIFO is full.
+
+Our FIFO is *first-word fall-through*: `pop_data` is always
+`mem[rd]`, so the oldest word is already there to look at before it is
+popped. The core looks at the word, uses it, and pops it in the same cycle.
+
+`empty`, `full` and `pop_data` are `assign`s: logic on wires, ready in the
+same cycle the pointers change. Vivado will build `mem` from block RAM or
+LUT RAM, whichever fits; P7 shows which.
+
+### 4.3 The RAM
+
+[`pf8_ram.sv`](../hw/gpu/rtl/pf8_ram.sv) is a memory with one *port*: one
+read or one write per cycle, at the address on `addr0`.
+
+- Set `content_en` high to use the memory this cycle. With `write_en` high
+  too it writes `write_data`; otherwise it reads.
+- A read's answer appears on `read_data` one cycle later, and stays there
+  until the next access. Block RAM on an FPGA works this way: it has a
+  register on its output.
+- `done` goes high one cycle after `content_en`, so the core knows the read
+  or write has finished.
+
+These are the same ports and the same timing as Calyx's own memory,
+`seq_mem_d1`, so the core can be written as if it had a Calyx memory, and
+the real memory lives outside it ([5.5](#55-calyx-py-and-the-build-steps)).
+
+The `/*verilator public_flat_rw*/` comment on `mem` lets the test bench read
+the whole memory directly, so it can compare every byte with the reference
+model ([7.2](#72-the-lockstep-test-bench)). Vivado ignores it.
+
+### 4.4 The top module
+
+[`pf8_gpu.sv`](../hw/gpu/rtl/pf8_gpu.sv) has no logic of its own. It
+instantiates the FIFO, two RAMs (VRAM with 16 address bits, the display
+buffer with 13) and the core, `main`, and connects them. Two lines are worth
+a look:
+
+- `.go(!reset)`: a Calyx component starts when its `go` input goes high.
+  Ours starts as soon as reset ends and never finishes
+  ([6.4](#64-choosing-a-command)).
+- `assign idle = core_idle && cmd_empty`: the core says it is idle while it
+  waits for a header word; the GPU is only idle if, on top of that, there
+  are no words left in the FIFO.
+
+## 5. Calyx in brief
+
+### 5.1 Why Calyx
+
+Hardware that does one thing after another (read a word, then check it,
+then loop over 8 192 bytes) needs a *state machine*: a register holding
+"which step am I on", and logic choosing the next step. Writing those by
+hand in SystemVerilog is where most beginner bugs live: an off-by-one
+cycle, a signal left on a cycle too long.
+
+*Calyx* splits a design into two halves:
+
+- **What happens**: small *groups* of wire assignments, each one step.
+- **When**: a *control* program written like ordinary code (`seq`, `while`,
+  `if`) that says which group runs when.
+
+The Calyx compiler writes the state machine. We write the steps and their
+order, and it generates SystemVerilog.
+
+### 5.2 Cells, groups and done
+
+- A *cell* is a piece of hardware: a register (`std_reg`), an adder
+  (`std_add`), a comparator (`std_eq`, `std_lt`), a memory.
+- A *group* is a set of assignments that connect cells for one step. They
+  only take effect while the group is running. Every group says when it has
+  finished with its `done` signal.
+
+The commonest group writes a register:
+
+```python
+with m.group("start_screen_loop") as start_screen_loop:
+    i.in_ = cb.const(14, 0)      # the register's input: 0
+    i.write_en = cb.HI           # write it
+    start_screen_loop.done = i.done
+```
+
+A Calyx register raises its `done` output in the cycle after it is written.
+So this group runs for one cycle, the register takes 0 at the edge, `done`
+is high in the next cycle, and the control moves on.
+
+Assignments outside any group (`with m.continuous:`) are always on: plain
+wires, like SystemVerilog's `assign`.
+
+### 5.3 Control: seq, while, if
+
+The control program is a tree:
+
+- A list `[a, b, c]` runs groups one after another (`seq`).
+- `cb.while_with(cond, body)` repeats `body` while a comparator's output is
+  1.
+- `cb.if_(port, then, else)` runs one branch or the other.
+
+A condition can come from a *comb group*: a group with no `done` that sets
+up a comparator's inputs only while the condition is being tested. Or it
+can be a wire that is always computed, which is faster
+([6.4](#64-choosing-a-command)).
+
+### 5.4 Static groups
+
+A normal group runs until its `done`, so Calyx has to keep checking.
+A *static group* says up front how many cycles it takes
+(`m.static_group("cls_write", 1)`: exactly one), and `cb.static_seq` runs
+static groups back to back with no checks in between. The GPU's inner
+loops use them, because every cycle saved there is saved 8 192 times
+([6.8](#68-where-the-cycles-go)).
+
+### 5.5 calyx-py and the build steps
+
+We don't write Calyx's text format directly. [`gpu.py`](../hw/gpu/core/gpu.py)
+is a Python program that uses *calyx-py*, Calyx's Python library, to build
+the design and print it. Being Python, it can do things the text format
+can't: make one comparator per opcode in a loop, and read the opcode
+numbers from the SDK's header (`pf8cmd.py` parses
+[`pf8g_cmd.h`](../sdk/include/pf8g_cmd.h)), so the hardware and the
+software can never disagree about them.
+
+The build ([`cmake/Calyx.cmake`](../cmake/Calyx.cmake)) runs three steps:
+
+1. `python3 gpu.py > gpu_core.futil`: the Calyx program.
+2. `calyx gpu_core.futil -b verilog --synthesis -p external -o gpu_core.sv`:
+   SystemVerilog. `-p external` makes the memories marked
+   `is_external=True` into ports on the component, which `pf8_gpu.sv`
+   connects to our RAMs ([4.3](#43-the-ram)).
+3. Verilator compiles the SystemVerilog and the test bench into one
+   program ([7.2](#72-the-lockstep-test-bench)).
+
+Step 2 prints warnings like this:
+
+```
+If statement has no comb group and its condition port is_cls.out is unstable
+```
+
+They are expected. Calyx warns because the wire an `if` tests could, in
+general, change while the `if` is running. Ours can't: they are computed
+from the header register `hdr`, which no group writes while a command runs.
+
+## 6. The core, part by part
+
+The core is one Calyx component, `main`. Its whole control program, from the
+end of [`gpu.py`](../hw/gpu/core/gpu.py):
+
+```python
+one_command = [
+    read_header,                                  # 6.2
+    start_args,
+    cb.if_(ok.out,                                # 6.3
+           [while more_args: read_arg, run],      # run = 6.4
+           count_error),
+    while words_left: drop_word,                  # 6.2
+]
+m.control += [reset_state, power_on,
+              while always_true: one_command]
+```
+
+At power-on it sets its draw state ([6.5](#65-reset)) and the display
+palette, then runs `one_command` forever.
+
+### 6.1 Ports and memories
+
+- The FIFO connects through three ports: `cmd_valid` (the FIFO is not
+  empty), `cmd_data` (the oldest word) and `cmd_pop`.
+- `vram` and `disp` are declared as Calyx memories, marked external, so
+  they become ports wired to our RAMs.
+- `idle`, `flips`, `errors` and `disp_pal` are outputs, driven from
+  registers of the same names.
+
+### 6.2 Reading a command
+
+`read_header` takes one word from the FIFO into the 32-bit register `hdr`:
+
+```python
+with m.group("read_header") as read_header:
+    hdr.in_ = this.cmd_data
+    hdr.write_en = this.cmd_valid      # store it only if there is a word
+    this.cmd_pop = this.cmd_valid      # and pop it in the same cycle
+    this.idle = ~this.cmd_valid @ cb.HI
+    read_header.done = hdr.done
+```
+
+While the FIFO is empty, `cmd_valid` is 0: nothing is written, `hdr.done`
+never comes, and the group simply waits, telling the outside world it is
+idle. The cycle a word arrives, the register stores it and the FIFO pops it,
+both at the same edge:
+
+![Timing of read_header: it waits while cmd_valid is low; the cycle cmd_valid goes high, cmd_pop and hdr.write_en are high; at the next edge hdr holds the header and the FIFO shows the next word; then hdr.done is high and the next group starts](img/gpu-hw-read-header.svg)
+
+In the `done` cycle (3 in the diagram) the FIFO already shows the next
+word, and `cmd_valid` is still high. The group does not pop it again,
+because Calyx switches a group's assignments off in the cycle its `done` is
+high.
+
+Three wires slice the header into its fields, always on:
+`opcode` (bits 31–24), `count` (23–16) and `colour` (3–0).
+
+The argument words are read the same way. `start_args` sets two 8-bit
+registers: `idx`, the argument register to fill next (0), and `left`, the
+words still in the FIFO (`count`). Then `read_arg` runs once per argument:
+it stores the word in `a0`, `a1` or `a2` (whichever `idx` picks), and moves
+`idx` up and `left` down. After the command, `drop_word` pops whatever
+`left` says is still there.
+
+That last loop keeps the core in step with the stream of words. If a
+command is malformed, or has more words than the core used, the leftover
+words are thrown away, and the next word read is the next command's
+header.
+
+### 6.3 Checking a command
+
+A command is run only if its opcode is known and its argument count is the
+one that opcode needs. That check is a single wire, `ok`:
+
+```python
+guard = is_op["VRAM_WRITE"] & count_ge_2.out
+for name, n in ARGS.items():           # e.g. ("CAMERA", 1), ("RECT", 2), ...
+    guard = guard | (is_op[name] & count_is[n])
+ok.in_ = guard @ cb.HI
+```
+
+`is_op["CAMERA"]` is a comparator, always comparing `opcode` with
+`0x03`; `count_is[1]` compares `count` with 1. The Python loop builds one
+big OR of ANDs. In hardware this is a few LUTs, and its answer is ready the
+cycle after `hdr` is written.
+
+If `ok` is 0, `count_error` adds one to `errors` instead of running
+anything, and `drop_word` throws away all the argument words. The reference
+model counts the same errors, and the test bench checks the two counts
+match.
+
+### 6.4 Choosing a command
+
+```python
+run = cb.ast.Empty()
+for name, body in reversed(list(handlers.items())):
+    run = cb.if_(is_op[name], body, run)
+```
+
+This builds `if is_reset: ... else if is_cls: ... else if is_flip: ...`.
+Each test is one of the always-on comparators, so choosing costs about 2
+cycles. R6 measured the alternative, comb groups that set up a comparator
+only when asked, at 21 cycles
+([R6 section 6](research/r6-gpu-building-blocks.md#6-choosing-between-commands-m2-i2)).
+Opcodes with no hardware yet fall through to `Empty`: their words are read,
+and nothing happens.
+
+The outer `while always_true` loop never ends. `always_true` is a
+comparator testing `0 == 0` (it can't be called `forever`, which is a
+SystemVerilog keyword, and Calyx names cells after their names in the
+design).
+
+### 6.5 RESET
+
+`reset_state` writes the draw-state registers' starting values in one
+cycle: camera (0, 0), pen colour 6, identity palettes, and only colour 0
+transparent. It runs at power-on and for every `RESET` command.
+
+A palette is 16 entries of 4 bits, kept in one 64-bit register: entry `i`
+is bits `4i` to `4i + 3`. The identity palette ("colour i stays colour i")
+is therefore `0xFEDCBA9876543210`.
+
+### 6.6 CLS
+
+`CLS` fills the 8 192 screen bytes with the colour in the header's flags:
+
+1. `make_fill` builds the byte: the colour in both halves (`c | c << 4`),
+   because each byte holds two pixels.
+2. `start_screen_loop` sets the 14-bit loop counter `i` to 0.
+3. While `i < 8192`, the static group `cls_write` writes the fill byte to
+   VRAM address `0x6000 + i` and adds one to `i`, in a single cycle.
+
+The address is always-on logic: `screen_addr = i + 0x6000`. The RAM sees
+`content_en` and `write_en` high, and writes at the edge.
+
+### 6.7 FLIP
+
+`FLIP` copies the screen into the display buffer, then the screen palette
+into `disp_pal`, and adds one to `flips`:
+
+```python
+cb.while_with(in_screen, cb.static_seq(flip_read, flip_write))
+```
+
+- `flip_read` (1 cycle) asks VRAM for byte `0x6000 + i`.
+- `flip_write` (1 cycle) writes VRAM's `read_data`, which now holds that
+  byte ([4.3](#43-the-ram)), to the display buffer at address `i`, and adds
+  one to `i`.
+
+The two can't be one cycle, because a RAM read takes a cycle to answer.
+They could overlap: read byte `i + 1` while writing byte `i`. That would
+make the copy about a third faster, but the frame budget doesn't need it
+([6.8](#68-where-the-cycles-go)), so the simpler loop stays.
+
+### 6.8 Where the cycles go
+
+*Measured* in the P1 tests:
+
+| | Cycles | At 100 MHz | Per byte |
+|---|---|---|---|
+| `FLIP` | 24 593 | 0.25 ms | 3 |
+| `CLS` | about 16 400 | 0.16 ms | 2 |
+| Any other command (reading, checking, choosing) | about 12–16 | | |
+
+Each pass of a `while` loop costs one cycle on top of its body: one to test
+the condition. That is why `CLS`, a one-cycle body, takes 2 cycles a byte,
+and `FLIP`'s two-cycle body takes 3.
+
+A frame at 60 fps is 1 666 666 cycles. `CLS` plus `FLIP` use 2.5% of it.
+The design's estimate for a whole game frame is about 10%
+([milestone2.md 4.5](planning/milestone2.md#45-commands-with-loops-of-their-own)).
+
+## 7. Testing
+
+![The test bench sends each command trace to both the simulated GPU and the C reference model, and compares them at every FLIP](planning/img/m2-gpu-sim.svg)
+
+The GPU is right when it does exactly what the C reference model
+([`refmodel/pf8ref.c`](../refmodel/pf8ref.c)) does with the same words. The
+reference model is the one the game already runs on in M1, so it is
+known to draw the game correctly.
+
+### 7.1 Traces
+
+A *trace* is a file of command words, 4 bytes each, little-endian: the
+same format the desktop runtime records with `--record-trace`.
+[`hw/gpu/tests/traces.c`](../hw/gpu/tests/traces.c) writes the test traces
+by calling the SDK's own functions (`pf8g_cls`, `pf8g_flip`, ...), so the
+words are exactly what a game would send. For malformed commands it writes
+headers by hand.
+
+P1's traces:
+
+| Trace | What it checks |
+|---|---|
+| `flip_empty` | A `FLIP` with nothing drawn |
+| `cls` | `CLS` in each of the 16 colours, each followed by `FLIP` |
+| `reset` | `RESET` between frames changes no pixels |
+| `malformed` | Unknown opcodes and wrong argument counts are skipped and counted, and the commands after them still run |
+
+### 7.2 The lockstep test bench
+
+[`gpu_tb.cpp`](../hw/gpu/tb/gpu_tb.cpp) links the Verilator model of
+`pf8_gpu` and the C reference model into one program:
+
+1. Hold `reset` for a few cycles, then wait for `idle`.
+2. For each command in the trace, push its words into the GPU's FIFO
+   (one per cycle, waiting while `cmd_full` is high) and give the same
+   words to the reference model.
+3. Before a `FLIP`, wait for `idle`, so the `FLIP` can be timed alone.
+4. After a `FLIP`, wait for `idle` again, then compare: all 64 KB of VRAM,
+   the display buffer, the display palette, `errors` and `flips`.
+5. At the end of the trace, compare once more and print the cycle counts.
+
+It reads the GPU's memories directly from the Verilator model
+(`top.rootp->pf8_gpu__DOT__vram__DOT__mem`: the instance path, with `.`
+written `__DOT__`), which is what the `public_flat_rw` comment in
+[4.3](#43-the-ram) allows.
+
+To check that the bench catches mistakes, the colour shift in `CLS` was
+once changed from 4 to 3 on purpose: three of the four tests failed at the
+first frame with a non-zero colour, as they should.
+
+### 7.3 Running the tests
+
+From the repository root, after `scripts/setup.sh` has built Calyx:
+
+```sh
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug -L gpu        # only the GPU tests
+```
+
+Each test is named `gpu_<trace>`. To see the cycle counts, run one by hand:
+
+```sh
+build-debug/hw/gpu/gpu_tb_obj/gpu_tb build-debug/hw/gpu/traces/cls.trace
+```
+
+```
+power-on: 8 cycles
+16 frames match, 0 errors counted
+busy cycles per frame: avg 40993, max 40993 (FLIP avg 24593, max 24593)
+```
+
+Options: `-n <frames>` stops after that many `FLIP`s; `-o <prefix>` names
+the files written on a failure.
+
+### 7.4 When a test fails
+
+The bench prints the first differences it finds, like this:
+
+```
+frame 1: vram[0x6000] hw 0x09 ref 0x11
+```
+
+That is: after the second `FLIP`, VRAM byte `0x6000` (the top-left two
+pixels) is `0x09` in the hardware and `0x11` in the reference model. It
+also writes the two displayed frames, `<prefix>.hw.frames` and
+`<prefix>.ref.frames`. Under ctest the prefix is
+`build-debug/hw/gpu/fail_<trace>`. To look at them:
+
+```sh
+build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.hw.frames 0 hw.png 4
+build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.ref.frames 0 ref.png 4
+```
+
+## 8. Still to come
+
+Each phase adds its part to this guide
+([milestone2.md 3](planning/milestone2.md#3-phases)):
+
+- P2: the draw-state commands, and the *walker*, the shared loop that
+  draws every shape pixel by pixel ([milestone2.md 4.4](planning/milestone2.md#44-the-shared-drawing-loop)).
+- P3: `VRAM_WRITE` and `VRAM_READ`, and the read-back FIFO.
+- P4: sprites, text and the map.
+- P5: random command streams.
+- P6: the whole game, frame by frame.
+- P7: the FPGA build: how big the GPU is, and how fast it can run.
+
+## Appendix A. Glossary
+
+| Term | Meaning |
+|---|---|
+| Bitstream | The file that configures an FPGA's wiring |
+| Bus | A signal several bits wide, such as a 32-bit word |
+| Calyx | A language for hardware that separates the steps (groups) from their order (control); compiles to SystemVerilog |
+| calyx-py | Calyx's Python library, used to write `gpu.py` |
+| Cell | A piece of hardware in Calyx: a register, adder, comparator or memory |
+| Clock | The signal whose rising edges step every register forward |
+| Combinational logic | Logic with no registers: its outputs follow its inputs within the cycle |
+| Comb group | A Calyx group with no `done`, used to compute a condition |
+| Cycle | The time between two rising clock edges; 10 ns at 100 MHz |
+| FIFO | First in, first out: a queue |
+| First-word fall-through | A FIFO whose oldest word is on its output before it is popped |
+| FPGA | Field-programmable gate array: a chip whose wiring is loaded from a file |
+| Group | A Calyx step: assignments that take effect while it runs, and a `done` |
+| Instantiate | Place a copy of a module in a design and connect its ports |
+| Port | A module's input or output; or one access path into a memory |
+| Register | Storage that takes a new value only at a clock edge |
+| Rising edge | The moment the clock goes from 0 to 1 |
+| State machine | A register holding the current step, and logic choosing the next |
+| Static group | A Calyx group with a fixed length in cycles |
+| Test bench | The program that drives a design's inputs and checks its outputs in simulation |
+| Trace | A file of GPU command words |
+| Verilator | Turns SystemVerilog into a fast C++ simulation |
+| Vivado | AMD's tool that builds a design for their FPGAs |
+| Walker | The GPU's shared pixel loop (P2) |
+
+## Appendix B. Files
+
+| File | What it is |
+|---|---|
+| [`hw/gpu/rtl/pf8_gpu.sv`](../hw/gpu/rtl/pf8_gpu.sv) | The GPU's top module ([4.4](#44-the-top-module)) |
+| [`hw/gpu/rtl/pf8_fifo.sv`](../hw/gpu/rtl/pf8_fifo.sv) | The command FIFO ([4.2](#42-the-command-fifo)) |
+| [`hw/gpu/rtl/pf8_ram.sv`](../hw/gpu/rtl/pf8_ram.sv) | VRAM and the display buffer ([4.3](#43-the-ram)) |
+| [`hw/gpu/core/gpu.py`](../hw/gpu/core/gpu.py) | The Calyx core ([section 6](#6-the-core-part-by-part)) |
+| [`hw/gpu/core/pf8cmd.py`](../hw/gpu/core/pf8cmd.py) | Reads opcodes and constants from `pf8g_cmd.h` |
+| [`hw/gpu/tb/gpu_tb.cpp`](../hw/gpu/tb/gpu_tb.cpp) | The lockstep test bench ([7.2](#72-the-lockstep-test-bench)) |
+| [`hw/gpu/tests/traces.c`](../hw/gpu/tests/traces.c) | Writes the test traces ([7.1](#71-traces)) |
+| [`hw/gpu/CMakeLists.txt`](../hw/gpu/CMakeLists.txt) | Build steps and tests |
+| [`cmake/Calyx.cmake`](../cmake/Calyx.cmake) | The Calyx and Verilator build functions ([5.5](#55-calyx-py-and-the-build-steps)) |
