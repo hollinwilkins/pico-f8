@@ -32,6 +32,7 @@ assets (boot screen, editors, runtime).
 | PS role | Boot, cart loading, display setup, gamepads (revisit later) |
 | Feature level | PICO-8 including 0.2.x additions |
 | GPU language | Calyx, generated with calyx-py |
+| PS software | Linux, for ease of development; move work into the PL later |
 
 ## System overview
 
@@ -235,12 +236,39 @@ To verify on hardware:
 - Whether the carrier card's DP/HDMI splitter (STDP4320) passes DP audio
   through to HDMI. DP output should carry it either way.
 - Live audio/video input is documented by AMD's bare-metal DP driver; the
-  Linux driver lists live input as experimental. This affects whether the
-  PS runs Linux or bare metal (see open questions).
+  Linux driver lists live input as experimental. See *PS software* for the
+  plan.
 
 Fallback if HDMI audio fails: a Digilent Pmod I2S2 DAC on the Pmod header,
 driven by an I2S transmitter in the PL. AMD's own KV260 reference design
 uses this route, and it reuses the same sample stream.
+
+## PS software — Linux
+
+The PS runs Linux (Kria Ubuntu or PetaLinux) from the start, because it makes
+development much easier: USB gamepads through the standard input stack, carts
+and save data as ordinary files, networking for copying builds to the board
+and SSH, runtime loading of PL designs, and scripts for hardware tests (frame
+and audio capture).
+
+PS-side programs:
+
+- **Console daemon:** loads the PL design, loads a cart (code into program
+  RAM, file into the cart buffer), releases the RISC-V core, forwards gamepad
+  state to the input registers, writes save data back, prints `pf8_printh`
+  output.
+- **DP live setup:** configures the DisplayPort controller for live video and
+  audio from the PL. First try the Linux driver's live-input support; if it
+  proves unreliable, disable that driver in the device tree and configure the
+  controller from a user-space program that maps its registers, following the
+  sequence in AMD's bare-metal driver.
+- **Test tools:** read back captured frames and audio for comparison with the
+  C reference model.
+
+PL access from user space goes through UIO or `/dev/mem` mappings.
+
+Moving work into the PL later is a separate milestone; candidates include
+input (e.g. wired controllers read directly by the PL) and cart loading.
 
 ## RISC-V core — Proposed
 
@@ -322,7 +350,9 @@ their Lua code).
 1. Toolchain and simulation setup (calyx-py, Calyx compiler, Verilator).
 2. GPU skeleton in sim: FIFO, decoder, `cls`/`pset`/`rectfill`, checked
    against the C model.
-3. On-board A/V: scanout + DP live input showing a GPU-drawn frame on HDMI, plus a test tone over HDMI audio (settles the splitter question early).
+3. On-board A/V: Linux on the PS, scanout + DP live input showing a
+   GPU-drawn frame on HDMI, plus a test tone over HDMI audio (settles the
+   splitter and Linux live-input questions early).
 4. RISC-V core + minimal SDK + direct-write command path.
 5. Full graphics API, including 0.2.x features.
 6. Sound unit.
@@ -332,8 +362,6 @@ their Lua code).
 ## Open questions
 
 - Does the STDP4320 splitter pass audio to HDMI? Test early on the board.
-- PS software: Linux (easy USB gamepads, but live DP input is experimental)
-  or bare metal (documented live A/V input, but USB host stack needed).
 - Program RAM size (URAM budget vs. typical game size).
 - Exact command encodings; to be fixed alongside the GPU and sound API docs.
 - Frame rate selection and how `pf8_update` timing is driven.
