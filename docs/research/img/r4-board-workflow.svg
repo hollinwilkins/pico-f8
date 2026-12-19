@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="400" viewBox="0 0 820 400" font-family="sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+  </defs>
+  <rect width="820" height="400" fill="#ffffff"/>
+  <text x="15" y="25" font-size="15" font-weight="bold">Building and loading a PL design</text>
+  <!-- host region -->
+  <rect x="15" y="40" width="380" height="345" rx="10" fill="#f6f6f6" stroke="#bbb"/>
+  <text x="205" y="62" text-anchor="middle" fill="#555" font-weight="bold">linux-dev (build machine)</text>
+  <!-- board region -->
+  <rect x="425" y="40" width="380" height="345" rx="10" fill="#f4f8ff" stroke="#9bb5e0"/>
+  <text x="615" y="62" text-anchor="middle" fill="#2b5fb3" font-weight="bold">KV260 (Ubuntu)</text>
+  <!-- host boxes -->
+  <rect x="35" y="85" width="150" height="50" rx="6" fill="#e3e3e3" stroke="#555"/>
+  <text x="110" y="115" text-anchor="middle">Vivado (Tcl)</text>
+  <rect x="240" y="85" width="135" height="50" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="307" y="115" text-anchor="middle">.bit.bin</text>
+  <rect x="35" y="165" width="150" height="50" rx="6" fill="#e3e3e3" stroke="#555"/>
+  <text x="110" y="195" text-anchor="middle">overlay source</text>
+  <rect x="240" y="165" width="135" height="50" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="307" y="195" text-anchor="middle">.dtbo</text>
+  <rect x="240" y="245" width="135" height="50" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="307" y="275" text-anchor="middle">shell.json</text>
+  <!-- host arrows -->
+  <line x1="185" y1="110" x2="238" y2="110" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <line x1="185" y1="190" x2="238" y2="190" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="212" y="102" text-anchor="middle" font-size="10" fill="#444">bootgen</text>
+  <text x="212" y="182" text-anchor="middle" font-size="10" fill="#444">dtc</text>
+  <!-- board boxes -->
+  <rect x="445" y="85" width="190" height="165" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="540" y="110" text-anchor="middle" font-size="12">/lib/firmware/xilinx/</text>
+  <text x="540" y="127" text-anchor="middle" font-size="12">pico-f8/</text>
+  <text x="540" y="165" text-anchor="middle" font-size="12" fill="#444">bitstream</text>
+  <text x="540" y="192" text-anchor="middle" font-size="12" fill="#444">overlay</text>
+  <text x="540" y="219" text-anchor="middle" font-size="12" fill="#444">shell.json</text>
+  <rect x="665" y="85" width="125" height="60" rx="6" fill="#d6e6ff" stroke="#2b5fb3"/>
+  <text x="727" y="112" text-anchor="middle" font-size="13">xmutil</text>
+  <text x="727" y="130" text-anchor="middle" font-size="13">loadapp</text>
+  <rect x="665" y="175" width="125" height="50" rx="6" fill="#d6e6ff" stroke="#2b5fb3"/>
+  <text x="727" y="205" text-anchor="middle">PL running</text>
+  <rect x="445" y="320" width="190" height="50" rx="6" fill="#d6e6ff" stroke="#2b5fb3"/>
+  <text x="540" y="350" text-anchor="middle">console daemon</text>
+  <rect x="680" y="320" width="110" height="50" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="735" y="350" text-anchor="middle">keyboard</text>
+  <!-- copy arrow host->board (single bundle) -->
+  <line x1="375" y1="190" x2="443" y2="190" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <text x="409" y="182" text-anchor="middle" font-size="11">scp</text>
+  <line x1="375" y1="110" x2="392" y2="110" stroke="#333" stroke-width="1.6"/>
+  <line x1="375" y1="270" x2="392" y2="270" stroke="#333" stroke-width="1.6"/>
+  <line x1="392" y1="110" x2="392" y2="270" stroke="#333" stroke-width="1.6"/>
+  <!-- board arrows -->
+  <line x1="635" y1="115" x2="663" y2="115" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <line x1="727" y1="145" x2="727" y2="173" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M598,320 V280 H727 V227" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="610" y="273" font-size="11" fill="#444">registers (UIO)</text>
+  <line x1="680" y1="345" x2="637" y2="345" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="658" y="337" text-anchor="middle" font-size="10" fill="#444">evdev</text>
+</svg>

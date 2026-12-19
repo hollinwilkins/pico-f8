@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="960" height="300" fill="#fff"/>
+<text x="15" y="25" font-size="15" font-weight="bold">M6: sound (outline, not designed)</text>
+<rect x="10" y="40" width="940" height="250" rx="10" fill="#f6f6f6" stroke="#bbb"/>
+<rect x="25" y="120" width="110" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="80.0" y="143.5" text-anchor="middle">game</text>
+<text x="80.0" y="161.5" text-anchor="middle" font-size="12" fill="#444">pf8s_ calls</text>
+<rect x="180" y="120" width="140" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="250.0" y="143.5" text-anchor="middle">sound unit</text>
+<text x="250.0" y="161.5" text-anchor="middle" font-size="12" fill="#444">Calyx</text>
+<rect x="380" y="120" width="130" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="445.0" y="143.5" text-anchor="middle">sample</text>
+<text x="445.0" y="161.5" text-anchor="middle" font-size="12" fill="#444">stream</text>
+<rect x="600" y="60" width="180" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="690.0" y="83.5" text-anchor="middle">WAV file</text>
+<text x="690.0" y="101.5" text-anchor="middle" font-size="12" fill="#444">compare with model</text>
+<rect x="600" y="135" width="180" height="55" rx="6" fill="#d9e6fb" stroke="#555"/>
+<text x="690.0" y="158.5" text-anchor="middle">DP live audio</text>
+<text x="690.0" y="176.5" text-anchor="middle" font-size="12" fill="#444">to HDMI</text>
+<rect x="600" y="210" width="180" height="55" rx="6" fill="#ffffff" stroke="#555" stroke-dasharray="5,4"/>
+<text x="690.0" y="233.5" text-anchor="middle">Pmod I2S2 DAC</text>
+<text x="690.0" y="251.5" text-anchor="middle" font-size="12" fill="#444">fallback</text>
+<path d="M135,147 H178" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M320,147 H378" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M510,147 H555 V87 H598" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M555,147 H598" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M555,147 V237 H598" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)" stroke-dasharray="5,4"/>
+<text x="820" y="92" text-anchor="start" font-size="12" fill="#444">simulation</text>
+<text x="820" y="167" text-anchor="start" font-size="12" fill="#444">board</text>
+<text x="820" y="242" text-anchor="start" font-size="12" fill="#444">board, if HDMI fails</text>
+</svg>

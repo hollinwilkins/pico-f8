@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="960" height="300" fill="#fff"/>
+<text x="15" y="25" font-size="15" font-weight="bold">M3: the whole console in simulation</text>
+<rect x="10" y="40" width="940" height="250" rx="10" fill="#f6f6f6" stroke="#bbb"/>
+<text x="480.0" y="62" text-anchor="middle" fill="#555" font-weight="bold">Verilator test bench</text>
+<rect x="25" y="75" width="120" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="85.0" y="98.5" text-anchor="middle">.pf8 cart</text>
+<text x="85.0" y="116.5" text-anchor="middle" font-size="12" fill="#444">code + assets</text>
+<rect x="25" y="175" width="120" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="85.0" y="198.5" text-anchor="middle">input log</text>
+<text x="85.0" y="216.5" text-anchor="middle" font-size="12" fill="#444">from M1</text>
+<rect x="210" y="75" width="150" height="40" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="285.0" y="100.0" text-anchor="middle">program RAM</text>
+<rect x="210" y="125" width="150" height="40" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="285.0" y="150.0" text-anchor="middle">cart buffer</text>
+<rect x="210" y="175" width="150" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="285.0" y="198.5" text-anchor="middle">MMIO registers</text>
+<text x="285.0" y="216.5" text-anchor="middle" font-size="12" fill="#444">FIFO · input · timer</text>
+<rect x="420" y="117" width="120" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="480.0" y="140.5" text-anchor="middle">CV32E40P</text>
+<text x="480.0" y="158.5" text-anchor="middle" font-size="12" fill="#444">RV32IMF</text>
+<path d="M145,100 H178 V95 H208" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M178,100 V145 H208" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="178" y="70" text-anchor="middle" font-size="11" fill="#444">loads</text>
+<path d="M145,202 H208" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M420,144 H390 V95 H362" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M390,144 H362" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M390,144 V202 H362" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="600" y="175" width="120" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="660.0" y="198.5" text-anchor="middle">GPU</text>
+<text x="660.0" y="216.5" text-anchor="middle" font-size="12" fill="#444">from M2</text>
+<path d="M285,230 V262 H660 V232" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="470" y="255" text-anchor="middle" font-size="11" fill="#444">command words</text>
+<rect x="810" y="175" width="125" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="872.5" y="207.5" text-anchor="middle">compare</text>
+<rect x="810" y="75" width="125" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="872.5" y="98.5" text-anchor="middle">frames</text>
+<text x="872.5" y="116.5" text-anchor="middle" font-size="12" fill="#444">from M1</text>
+<path d="M720,202 H808" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="764" y="194" text-anchor="middle" font-size="11" fill="#444">frames</text>
+<path d="M872,130 V173" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+</svg>

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="430" viewBox="0 0 820 430" font-family="sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#888"/>
+    </marker>
+  </defs>
+  <rect width="820" height="430" fill="#ffffff"/>
+  <text x="15" y="25" font-size="15" font-weight="bold">Video path to HDMI</text>
+  <!-- regions -->
+  <rect x="15" y="40" width="190" height="210" rx="10" fill="#f4f8ff" stroke="#9bb5e0"/>
+  <text x="110" y="62" text-anchor="middle" fill="#2b5fb3" font-weight="bold">PL</text>
+  <rect x="15" y="275" width="190" height="135" rx="10" fill="#f6f6f6" stroke="#bbbbbb"/>
+  <text x="110" y="297" text-anchor="middle" fill="#555" font-weight="bold">PS ARM cores</text>
+  <rect x="235" y="40" width="370" height="370" rx="10" fill="#fff8ee" stroke="#e0c08f"/>
+  <text x="420" y="62" text-anchor="middle" fill="#b36b00" font-weight="bold">PS DisplayPort controller</text>
+  <!-- PL scanout -->
+  <rect x="35" y="95" width="150" height="60" rx="6" fill="#d6e6ff" stroke="#2b5fb3"/>
+  <text x="110" y="121" text-anchor="middle">scanout</text>
+  <text x="110" y="140" text-anchor="middle" font-size="11">720p timing + pixels</text>
+  <!-- stream select -->
+  <rect x="270" y="95" width="130" height="150" rx="6" fill="#ffe8cc" stroke="#b36b00"/>
+  <text x="335" y="160" text-anchor="middle">stream</text>
+  <text x="335" y="178" text-anchor="middle">select</text>
+  <text x="335" y="200" text-anchor="middle" font-size="11">0xFD4AB070</text>
+  <!-- blender + DP TX -->
+  <rect x="440" y="130" width="140" height="80" rx="6" fill="#ffe8cc" stroke="#b36b00"/>
+  <text x="510" y="166" text-anchor="middle">blender +</text>
+  <text x="510" y="184" text-anchor="middle">DP transmitter</text>
+  <!-- splitter -->
+  <rect x="640" y="130" width="160" height="80" rx="6" fill="#e3e3e3" stroke="#555"/>
+  <text x="720" y="160" text-anchor="middle">carrier splitter</text>
+  <text x="720" y="180" text-anchor="middle" font-size="12">→ DP and HDMI</text>
+  <!-- DDR frame -->
+  <rect x="270" y="330" width="130" height="60" rx="6" fill="#e3e3e3" stroke="#555"/>
+  <text x="335" y="355" text-anchor="middle">DMA</text>
+  <text x="335" y="373" text-anchor="middle" font-size="11">reads frame from DDR</text>
+  <!-- PS fallback program -->
+  <rect x="35" y="330" width="150" height="60" rx="6" fill="#ffffff" stroke="#888" stroke-dasharray="5 3"/>
+  <text x="110" y="355" text-anchor="middle" fill="#555">program copies</text>
+  <text x="110" y="373" text-anchor="middle" fill="#555" font-size="11">GPU frame (fallback)</text>
+  <!-- live path -->
+  <line x1="185" y1="125" x2="268" y2="125" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <text x="226" y="117" text-anchor="middle" font-size="11">live</text>
+  <line x1="400" y1="170" x2="438" y2="170" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="580" y1="170" x2="638" y2="170" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <!-- pixel clock -->
+  <path d="M110,155 V215 H268" fill="none" stroke="#333" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#a)"/>
+  <text x="120" y="207" font-size="11">pixel clock</text>
+  <text x="410" y="236" font-size="11" fill="#444">clock + timing source:</text>
+  <text x="410" y="251" font-size="11" fill="#444">0xFD4AB120</text>
+  <!-- fallback path -->
+  <line x1="185" y1="360" x2="268" y2="360" stroke="#888" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g)"/>
+  <line x1="335" y1="330" x2="335" y2="247" stroke="#888" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g)"/>
+  <text x="345" y="300" font-size="11" fill="#666">memory</text>
+  <!-- legend -->
+  <line x1="640" y1="300" x2="680" y2="300" stroke="#333" stroke-width="2"/>
+  <text x="688" y="304" font-size="12">planned</text>
+  <line x1="640" y1="325" x2="680" y2="325" stroke="#888" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="688" y="329" font-size="12" fill="#666">fallback</text>
+</svg>

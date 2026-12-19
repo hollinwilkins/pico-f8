@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="340" viewBox="0 0 780 340" font-family="sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+  </defs>
+  <rect width="780" height="340" fill="#ffffff"/>
+  <!-- core -->
+  <rect x="30" y="100" width="170" height="130" rx="8" fill="#d6e6ff" stroke="#2b5fb3"/>
+  <text x="115" y="135" text-anchor="middle" font-weight="bold">CV32E40P</text>
+  <text x="115" y="158" text-anchor="middle" font-size="12">RV32IMF</text>
+  <rect x="55" y="175" width="120" height="38" rx="5" fill="#ffe8cc" stroke="#b36b00"/>
+  <text x="115" y="199" text-anchor="middle" font-size="12">FPU (CVFPU)</text>
+  <!-- buses -->
+  <line x1="200" y1="130" x2="318" y2="130" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <line x1="200" y1="200" x2="318" y2="200" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="259" y="122" text-anchor="middle" font-size="11" fill="#444">instruction port</text>
+  <text x="259" y="192" text-anchor="middle" font-size="11" fill="#444">data port</text>
+  <!-- address decode -->
+  <rect x="320" y="100" width="110" height="130" rx="8" fill="#e3e3e3" stroke="#555"/>
+  <text x="375" y="160" text-anchor="middle">address</text>
+  <text x="375" y="178" text-anchor="middle">decode</text>
+  <!-- targets -->
+  <rect x="500" y="40" width="250" height="50" rx="6" fill="#e3e3e3" stroke="#555"/>
+  <text x="625" y="62" text-anchor="middle">program RAM</text>
+  <text x="625" y="80" text-anchor="middle" font-size="11" fill="#444">code + data, loaded by the PS</text>
+  <rect x="500" y="140" width="250" height="50" rx="6" fill="#e3e3e3" stroke="#555"/>
+  <text x="625" y="162" text-anchor="middle">cart buffer</text>
+  <text x="625" y="180" text-anchor="middle" font-size="11" fill="#444">read-only</text>
+  <rect x="500" y="240" width="250" height="60" rx="6" fill="#ffffff" stroke="#555" stroke-dasharray="5 3"/>
+  <text x="625" y="265" text-anchor="middle">MMIO registers</text>
+  <text x="625" y="285" text-anchor="middle" font-size="11" fill="#444">GPU FIFO · input · timer · debug print</text>
+  <!-- decode to targets -->
+  <path d="M430,112 H465 V65 H498" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <line x1="430" y1="165" x2="498" y2="165" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M430,218 H465 V270 H498" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="30" y="40" font-size="15" font-weight="bold">CPU subsystem (proposed)</text>
+  <text x="30" y="290" font-size="11" fill="#444">Request/grant memory interface (OBI);</text>
+  <text x="30" y="306" font-size="11" fill="#444">both ports go through one decoder.</text>
+</svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="960" height="360" fill="#fff"/>
+<text x="15" y="25" font-size="15" font-weight="bold">M5: the game on the board</text>
+<rect x="10" y="40" width="730" height="140" rx="10" fill="#f4f8ff" stroke="#9bb5e0"/>
+<text x="375.0" y="62" text-anchor="middle" fill="#2b5fb3" font-weight="bold">PS (ARM, Linux)</text>
+<rect x="10" y="195" width="730" height="155" rx="10" fill="#f6fbf2" stroke="#a9cf95"/>
+<text x="375.0" y="217" text-anchor="middle" fill="#3d7a26" font-weight="bold">PL (FPGA)</text>
+<rect x="40" y="78" width="150" height="40" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="115.0" y="103.0" text-anchor="middle">.pf8 cart file</text>
+<rect x="40" y="128" width="150" height="40" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="115.0" y="153.0" text-anchor="middle">keyboard (evdev)</text>
+<rect x="300" y="90" width="170" height="55" rx="6" fill="#d9e6fb" stroke="#555"/>
+<text x="385.0" y="113.5" text-anchor="middle">console daemon</text>
+<text x="385.0" y="131.5" text-anchor="middle" font-size="12" fill="#444">loads cart · input</text>
+<rect x="540" y="90" width="170" height="55" rx="6" fill="#d9e6fb" stroke="#555"/>
+<text x="625.0" y="113.5" text-anchor="middle">DisplayPort</text>
+<text x="625.0" y="131.5" text-anchor="middle" font-size="12" fill="#444">controller</text>
+<path d="M190,98 H245 V110 H298" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M190,148 H245 V125 H298" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="40" y="245" width="170" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="125.0" y="268.5" text-anchor="middle">CPU subsystem</text>
+<text x="125.0" y="286.5" text-anchor="middle" font-size="12" fill="#444">CV32E40P · RAM</text>
+<rect x="270" y="245" width="130" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="335.0" y="277.5" text-anchor="middle">GPU</text>
+<rect x="470" y="245" width="140" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="540.0" y="268.5" text-anchor="middle">scanout</text>
+<text x="540.0" y="286.5" text-anchor="middle" font-size="12" fill="#444">from M4</text>
+<path d="M385,145 V188 H125 V243" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="133" y="232" text-anchor="start" font-size="11" fill="#444">AXI: cart, buttons, reset</text>
+<path d="M210,272 H268" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M400,272 H468" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M610,272 H625 V147" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="633" y="232" text-anchor="start" font-size="11" fill="#444">live video</text>
+<rect x="790" y="90" width="150" height="55" rx="6" fill="#ffffff" stroke="#555"/>
+<text x="865.0" y="113.5" text-anchor="middle">HDMI</text>
+<text x="865.0" y="131.5" text-anchor="middle" font-size="12" fill="#444">monitor + KVM</text>
+<path d="M710,117 H788" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+</svg>

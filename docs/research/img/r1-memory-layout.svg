@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="470" viewBox="0 0 780 470" font-family="sans-serif" font-size="13">
+  <rect width="780" height="470" fill="#ffffff"/>
+  <text x="20" y="28" font-size="15" font-weight="bold">PICO-8 address space (64 KB, not to scale)</text>
+  <!-- bar: 0x0000 at y=50, 0x10000 at y=450, scale 400px/64KB = 6.25px per KB -->
+  <g stroke="#555">
+    <rect x="110" y="50"    width="240" height="25"  fill="#cde7ff"/>   <!-- 0x0000-0x0FFF gfx 4K -->
+    <rect x="110" y="75"    width="240" height="25"  fill="#cde7ff"/>   <!-- 0x1000-0x1FFF gfx2/map2 -->
+    <rect x="110" y="100"   width="240" height="25"  fill="#d9f2dc"/>   <!-- 0x2000-0x2FFF map -->
+    <rect x="110" y="125"   width="240" height="1.6" fill="#ffe8cc"/>   <!-- 0x3000 flags 256B -->
+    <rect x="110" y="126.6" width="240" height="18.4" fill="#eeeeee"/>  <!-- 0x3100-0x42FF sound 4.5K -->
+    <rect x="110" y="145"   width="240" height="20"  fill="#f7f7f7"/>   <!-- 0x4300-0x55FF user -->
+    <rect x="110" y="165"   width="240" height="15" fill="#eeeeee"/>  <!-- 0x5600-0x5DFF font -->
+    <rect x="110" y="200"   width="240" height="50"  fill="#ffd6d6"/>   <!-- 0x6000-0x7FFF screen 8K -->
+    <rect x="110" y="250"   width="240" height="200" fill="#f7f7f7"/>   <!-- 0x8000-0xFFFF -->
+  </g>
+  <rect x="110" y="180" width="240" height="20" fill="#f7f7f7" stroke="#555"/> <!-- 0x5E00-0x5FFF visible -->
+  <g font-size="11" fill="#333" text-anchor="end">
+    <text x="102" y="54">0x0000</text>
+    <text x="102" y="79">0x1000</text>
+    <text x="102" y="104">0x2000</text>
+    <text x="102" y="129">0x3000</text>
+    <text x="102" y="149">0x4300</text>
+    <text x="102" y="169">0x5600</text>
+    <text x="102" y="184">0x5E00</text>
+    <text x="102" y="204">0x6000</text>
+    <text x="102" y="254">0x8000</text>
+    <text x="102" y="453">0xFFFF</text>
+  </g>
+  <g font-size="12" text-anchor="middle">
+    <text x="230" y="67">sprites 0–127</text>
+    <text x="230" y="92">sprites 128–255 / map rows 32–63</text>
+    <text x="230" y="117">map rows 0–31</text>
+    <text x="230" y="140" font-size="11">sound (SFX + music)</text>
+    <text x="230" y="159" font-size="11">general use</text>
+    <text x="230" y="176" font-size="10">font</text>
+    <text x="230" y="194" font-size="10">save data · draw state</text>
+    <text x="230" y="229">screen 128×128</text>
+    <text x="230" y="352">extra memory</text>
+  </g>
+  <!-- flags callout -->
+  <line x1="350" y1="126" x2="388" y2="126" stroke="#b36b00" stroke-width="1.4"/>
+  <text x="392" y="130" font-size="12" fill="#b36b00">sprite flags: 1 byte per sprite</text>
+  <!-- legend -->
+  <g font-size="12">
+    <rect x="390" y="300" width="14" height="14" fill="#cde7ff" stroke="#555"/><text x="410" y="312">sprite sheet</text>
+    <rect x="390" y="322" width="14" height="14" fill="#d9f2dc" stroke="#555"/><text x="410" y="334">map (1 byte per cell, 128 wide)</text>
+    <rect x="390" y="344" width="14" height="14" fill="#ffd6d6" stroke="#555"/><text x="410" y="356">screen</text>
+  </g>
+  <!-- pixel packing inset -->
+  <text x="520" y="70" font-size="14" font-weight="bold">2 pixels per byte</text>
+  <g stroke="#555">
+    <rect x="520" y="85"  width="110" height="34" fill="#ffffff"/>
+    <rect x="630" y="85"  width="110" height="34" fill="#ffffff"/>
+  </g>
+  <text x="575" y="107" text-anchor="middle">bits 7–4</text>
+  <text x="685" y="107" text-anchor="middle">bits 3–0</text>
+  <g stroke="#555">
+    <rect x="520" y="165" width="110" height="34" fill="#ffd6d6"/>
+    <rect x="630" y="165" width="110" height="34" fill="#ffd6d6"/>
+  </g>
+  <text x="575" y="187" text-anchor="middle">left pixel</text>
+  <text x="685" y="187" text-anchor="middle">right pixel</text>
+  <line x1="685" y1="121" x2="577" y2="163" stroke="#333" stroke-width="1.4"/>
+  <line x1="575" y1="121" x2="683" y2="163" stroke="#333" stroke-width="1.4"/>
+  <text x="630" y="225" text-anchor="middle" font-size="12" fill="#444">low nibble = left pixel</text>
+</svg>
