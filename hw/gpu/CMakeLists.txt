@@ -26,7 +26,8 @@ target_include_directories(gpu_traces PRIVATE "${PROJECT_SOURCE_DIR}/sdk/src")
 target_link_libraries(gpu_traces PRIVATE pf8_sdk)
 
 set(trace_dir "${CMAKE_CURRENT_BINARY_DIR}/traces")
-set(trace_names flip_empty cls reset malformed)
+set(trace_names flip_empty cls reset malformed
+    rect rect_clip camera palette rect_random)
 set(trace_files "")
 foreach(t ${trace_names})
     list(APPEND trace_files "${trace_dir}/${t}.trace")

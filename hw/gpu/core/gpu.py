@@ -276,6 +276,236 @@ def build():
                           cb.static_seq(m.get_group("flip_read"), m.get_group("flip_write"))),
             flip_done]
 
+    # ---- small helpers for always-on logic --------------------------------------------
+    # Each makes one cell, wires its inputs with continuous assignments, and
+    # returns its output, so the logic below reads like expressions.
+    def op2(kind, width, name, left, right):
+        cell = m.logic("xor", width, name) if kind == "xor" else getattr(m, kind)(width, name)
+        with m.continuous:
+            cell.left = left
+            cell.right = right
+        return cell.out
+
+    def bits(name, src, src_width, lo, hi):
+        cell = m.bit_slice(name, src_width, lo, hi, hi - lo + 1)
+        with m.continuous:
+            cell.in_ = src
+        return cell.out
+
+    def pad(name, src, src_width, width):
+        cell = m.pad(src_width, width, name)
+        with m.continuous:
+            cell.in_ = src
+        return cell.out
+
+    def cat(name, hi, hi_width, lo, lo_width):  # {hi, lo}
+        cell = m.cat(hi_width, lo_width, name)
+        with m.continuous:
+            cell.left = hi
+            cell.right = lo
+        return cell.out
+
+    def not_(name, src, width):
+        cell = m.not_(width, name)
+        with m.continuous:
+            cell.in_ = src
+        return cell.out
+
+    # The header's flag fields.
+    c1 = bits("pal_c1", hdr.out, 32, 4, 7)          # PAL: the new colour
+    pal_screen = bits("pal_which", hdr.out, 32, 8, 8)  # PAL: 1 = screen palette
+    flags = bits("flags", hdr.out, 32, 0, 15)       # PALT: the mask
+
+    # ---- draw-state commands (P2) ----------------------------------------------------
+    with m.group("set_camera") as set_camera:
+        cam_x.in_ = bits("a0_x", args[0].out, 32, 0, 15)
+        cam_x.write_en = cb.HI
+        cam_y.in_ = bits("a0_y", args[0].out, 32, 16, 31)
+        cam_y.write_en = cb.HI
+        set_camera.done = cam_y.done
+
+    with m.group("set_color") as set_color:
+        pen.in_ = colour.out
+        pen.write_en = cb.HI
+        set_color.done = pen.done
+
+    # PAL: entry c0 of a palette becomes c1. In one 64-bit register that is
+    #   pal & ~(0xF << 4*c0) | (c1 << 4*c0)
+    def nibble_shift(name, nib):   # 4 * nib, as a 64-bit shift amount
+        return pad(f"{name}_wide", cat(f"{name}_x4", nib, 4, cb.const(2, 0), 2), 6, 64)
+
+    c0_shift = nibble_shift("c0_shift", colour.out)
+    pal_hole = not_("pal_hole", op2("lsh", 64, "pal_mask", cb.const(64, 0xF), c0_shift), 64)
+    pal_new_entry = op2("lsh", 64, "pal_entry", pad("c1_wide", c1, 4, 64), c0_shift)
+
+    def pal_update(target, name):
+        kept = op2("and_", 64, f"{name}_kept", target.out, pal_hole)
+        new = op2("or_", 64, f"{name}_new", kept, pal_new_entry)
+        with m.group(f"set_{name}") as g:
+            target.in_ = new
+            target.write_en = cb.HI
+            g.done = target.done
+        return g
+
+    set_pal = cb.if_(pal_screen, pal_update(screen_pal, "screen_pal"),
+                     pal_update(draw_pal, "draw_pal"))
+
+    with m.group("pal_reset") as pal_reset:
+        draw_pal.in_ = cb.const(64, IDENTITY_PALETTE)
+        draw_pal.write_en = cb.HI
+        screen_pal.in_ = cb.const(64, IDENTITY_PALETTE)
+        screen_pal.write_en = cb.HI
+        transparent.in_ = cb.const(16, 0x8000)
+        transparent.write_en = cb.HI
+        pal_reset.done = draw_pal.done
+
+    with m.group("set_palt") as set_palt:
+        transparent.in_ = flags
+        transparent.write_en = cb.HI
+        set_palt.done = transparent.done
+
+    # ---- the walker: one drawing loop for every shape (P2: RECT, RECTFILL) ---------
+    #
+    # Positions are 18-bit unsigned numbers in "offset" form, so that every
+    # comparison is a plain unsigned one:
+    #   - a signed 16-bit coordinate c becomes c ^ 0x8000 (0..65535, order kept);
+    #   - a screen position s (coordinate minus camera) becomes s + 0x10000.
+    # The screen's columns 0..127 are then 0x10000..0x1007F, and a position
+    # is never negative: the smallest is 0 - 65535 + 0x10000 = 1.
+    ON_SCREEN_LO, ON_SCREEN_HI = 0x10000, 0x10000 + 127
+
+    def offset(name, coord16):
+        return pad(f"{name}_18", op2("xor", 16, f"{name}_ob", coord16, cb.const(16, 0x8000)), 16, 18)
+
+    # 0x10000 - camera, so position = offset(coordinate) + this.
+    cam_x_bias = op2("sub", 18, "cam_x_bias", cb.const(18, 0x10000), offset("cam_x", cam_x.out))
+    cam_y_bias = op2("sub", 18, "cam_y_bias", cb.const(18, 0x10000), offset("cam_y", cam_y.out))
+
+    def screen_pos(name, coord16, bias):
+        return op2("add", 18, name, offset(name, coord16), bias)
+
+    # The rectangle's corners as screen positions.
+    rx0 = screen_pos("rx0", bits("a0_lo", args[0].out, 32, 0, 15), cam_x_bias)
+    ry0 = screen_pos("ry0", bits("a0_hi", args[0].out, 32, 16, 31), cam_y_bias)
+    rx1 = screen_pos("rx1", bits("a1_lo", args[1].out, 32, 0, 15), cam_x_bias)
+    ry1 = screen_pos("ry1", bits("a1_hi", args[1].out, 32, 16, 31), cam_y_bias)
+    x_swap = op2("lt", 18, "x_swap", rx1, rx0)     # reversed corners (R1-U2)
+    y_swap = op2("lt", 18, "y_swap", ry1, ry0)
+
+    # The job: the rectangle's edges, inclusive, as screen positions.
+    ex0, ex1 = m.reg(18, "ex0"), m.reg(18, "ex1")
+    ey0, ey1 = m.reg(18, "ey0"), m.reg(18, "ey1")
+    with m.group("rect_job") as rect_job:
+        ex0.in_ = ~x_swap @ rx0
+        ex0.in_ = x_swap @ rx1
+        ex1.in_ = ~x_swap @ rx1
+        ex1.in_ = x_swap @ rx0
+        ey0.in_ = ~y_swap @ ry0
+        ey0.in_ = y_swap @ ry1
+        ey1.in_ = ~y_swap @ ry1
+        ey1.in_ = y_swap @ ry0
+        for r in (ex0, ex1, ey0, ey1):
+            r.write_en = cb.HI
+        rect_job.done = ex0.done
+
+    # Which part of the job is on the screen (R1-U8): the walker visits only
+    # that part, so an off-screen pixel costs nothing.
+    lo, hi = cb.const(18, ON_SCREEN_LO), cb.const(18, ON_SCREEN_HI)
+    job_visible = m.wire("job_visible", 1)
+    with m.continuous:
+        job_visible.in_ = (op2("le", 18, "x0_vis", ex0.out, hi) & op2("ge", 18, "x1_vis", ex1.out, lo) &
+                           op2("le", 18, "y0_vis", ey0.out, hi) & op2("ge", 18, "y1_vis", ey1.out, lo)) @ cb.HI
+    x_clip_lo = op2("lt", 18, "x_clip_lo", ex0.out, lo)
+    x_clip_hi = op2("gt", 18, "x_clip_hi", ex1.out, hi)
+    y_clip_lo = op2("lt", 18, "y_clip_lo", ey0.out, lo)
+    y_clip_hi = op2("gt", 18, "y_clip_hi", ey1.out, hi)
+
+    # Walker counters: the current pixel (px, py) and where rows start and end.
+    # 8 bits each: screen columns and rows are 0..127, and 128 ends a loop.
+    px, py = m.reg(8, "px"), m.reg(8, "py")
+    x_first, x_last, y_last = m.reg(8, "x_first"), m.reg(8, "x_last"), m.reg(8, "y_last")
+    with m.group("walk_start") as walk_start:
+        x_first.in_ = x_clip_lo @ cb.const(8, 0)
+        x_first.in_ = ~x_clip_lo @ bits("ex0_col", ex0.out, 18, 0, 7)
+        x_last.in_ = x_clip_hi @ cb.const(8, 127)
+        x_last.in_ = ~x_clip_hi @ bits("ex1_col", ex1.out, 18, 0, 7)
+        py.in_ = y_clip_lo @ cb.const(8, 0)
+        py.in_ = ~y_clip_lo @ bits("ey0_row", ey0.out, 18, 0, 7)
+        y_last.in_ = y_clip_hi @ cb.const(8, 127)
+        y_last.in_ = ~y_clip_hi @ bits("ey1_row", ey1.out, 18, 0, 7)
+        for r in (x_first, x_last, py, y_last):
+            r.write_en = cb.HI
+        walk_start.done = py.done
+    with m.group("row_start") as row_start:
+        px.in_ = x_first.out
+        px.write_en = cb.HI
+        row_start.done = px.done
+    py_next = op2("add", 8, "py_next", py.out, cb.const(8, 1))
+    with m.group("row_next") as row_next:
+        py.in_ = py_next
+        py.write_en = cb.HI
+        row_next.done = py.done
+    rows_left = m.le(8, "rows_left")
+    with m.comb_group("rows_left_cond") as rows_left_cond:
+        rows_left.left = py.out
+        rows_left.right = y_last.out
+    cols_left = m.le(8, "cols_left")
+    with m.comb_group("cols_left_cond") as cols_left_cond:
+        cols_left.left = px.out
+        cols_left.right = x_last.out
+
+    # -- one pixel ----------------------------------------------------------------
+    # Is it drawn? RECTFILL: always. RECT: only on the rectangle's edge.
+    # (The mode is the command's own opcode, still in hdr.)
+    px_pos = cat("px_pos", cb.const(10, ON_SCREEN_LO >> 8), 10, px.out, 8)
+    py_pos = cat("py_pos", cb.const(10, ON_SCREEN_LO >> 8), 10, py.out, 8)
+    on_edge = (op2("eq", 18, "on_left", px_pos, ex0.out) | op2("eq", 18, "on_right", px_pos, ex1.out) |
+               op2("eq", 18, "on_top", py_pos, ey0.out) | op2("eq", 18, "on_bottom", py_pos, ey1.out))
+    draw = m.wire("draw", 1)
+    with m.continuous:
+        draw.in_ = (is_op["RECTFILL"] | (is_op["RECT"] & on_edge)) @ cb.HI
+
+    # Its colour: the current colour, through the draw palette.
+    src_col = pen.out
+    pal_out = op2("rsh", 64, "pal_lookup", draw_pal.out, nibble_shift("src_shift", src_col))
+    pix = bits("pix", pal_out, 64, 0, 3)
+
+    # Its screen byte: 0x6000 + 64 * y + x / 2, i.e. {3'b011, y[6:0], x[6:1]}.
+    pix_addr = cat("pix_addr", cat("pix_addr_hi", cb.const(3, SCREEN_BASE >> 13), 3,
+                                   bits("py_row", py.out, 8, 0, 6), 7), 10,
+                   bits("px_byte", px.out, 8, 1, 6), 6)
+    px_odd = bits("px_odd", px.out, 8, 0, 0)        # odd x: the byte's high half
+    old = vram.read_data
+    with_hi = op2("or_", 8, "with_hi", op2("and_", 8, "keep_lo", old, cb.const(8, 0x0F)),
+                  cat("pix_hi", pix, 4, cb.const(4, 0), 4))
+    with_lo = op2("or_", 8, "with_lo", op2("and_", 8, "keep_hi", old, cb.const(8, 0xF0)),
+                  pad("pix_lo", pix, 4, 8))
+
+    # Two one-cycle steps: read the screen byte, then write it back with this
+    # pixel's half replaced. A pixel that is not drawn keeps the write off.
+    with m.static_group("pix_read", 1):
+        vram.addr0 = pix_addr
+        vram.content_en = cb.HI
+    px_next = op2("add", 8, "px_next", px.out, cb.const(8, 1))
+    with m.static_group("pix_write", 1):
+        vram.addr0 = pix_addr
+        vram.write_data = px_odd @ with_hi
+        vram.write_data = ~px_odd @ with_lo
+        vram.write_en = draw.out @ cb.HI
+        vram.content_en = draw.out @ cb.HI
+        px.in_ = px_next
+        px.write_en = cb.HI
+
+    walk = cb.if_(job_visible.out, [
+        walk_start,
+        cb.while_with(cb.CellAndGroup(rows_left, rows_left_cond), [
+            row_start,
+            cb.while_with(cb.CellAndGroup(cols_left, cols_left_cond),
+                          cb.static_seq(m.get_group("pix_read"), m.get_group("pix_write"))),
+            row_next,
+        ]),
+    ])
+
     # ---- the command loop -------------------------------------------------------------
     # Choose the command: an if / else-if chain on the is_op wires. Opcodes
     # without hardware yet do nothing (their words are still read).
@@ -283,10 +513,27 @@ def build():
         "RESET": reset_state,
         "CLS": cls,
         "FLIP": flip,
+        "CAMERA": set_camera,
+        "SET_COLOR": set_color,
+        "PAL": set_pal,
+        "PAL_RESET": pal_reset,
+        "PALT": set_palt,
+        "RECT RECTFILL": [rect_job, walk],   # one branch for both: the walker's mode is the opcode
     }
     run = cb.ast.Empty()
-    for name, body in reversed(list(handlers.items())):
-        run = cb.if_(is_op[name], body, run)
+    for names, body in reversed(list(handlers.items())):
+        names = names.split()
+        if len(names) == 1:
+            test = is_op[names[0]]
+        else:
+            either = m.wire("is_" + "_or_".join(n.lower() for n in names), 1)
+            guard = is_op[names[0]]
+            for n in names[1:]:
+                guard = guard | is_op[n]
+            with m.continuous:
+                either.in_ = guard @ cb.HI
+            test = either.out
+        run = cb.if_(test, body, run)
     one_command = [
         read_header,
         start_args,

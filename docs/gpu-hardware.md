@@ -1,7 +1,8 @@
 # The pico-f8 GPU hardware: a guide for newcomers
 
-Status: covers milestone 2's first phase (P1): the command reader, `RESET`,
-`CLS` and `FLIP`. Later phases add their parts to this guide. The design and
+Status: covers milestone 2's first two phases: the command reader, `RESET`,
+`CLS` and `FLIP` (P1); the draw state and rectangles (P2). Later phases add
+their parts to this guide. The design and
 its reasons are in [milestone2.md](planning/milestone2.md); this guide
 explains how the hardware works, for a reader who has written software but
 never hardware.
@@ -34,7 +35,10 @@ Contents
   - [6.5 RESET](#65-reset)
   - [6.6 CLS](#66-cls)
   - [6.7 FLIP](#67-flip)
-  - [6.8 Where the cycles go](#68-where-the-cycles-go)
+  - [6.8 Always-on logic, written as expressions](#68-always-on-logic-written-as-expressions)
+  - [6.9 The draw-state commands](#69-the-draw-state-commands)
+  - [6.10 The walker: drawing rectangles](#610-the-walker-drawing-rectangles)
+  - [6.11 Where the cycles go](#611-where-the-cycles-go)
 - [7. Testing](#7-testing)
   - [7.1 Traces](#71-traces)
   - [7.2 The lockstep test bench](#72-the-lockstep-test-bench)
@@ -324,7 +328,7 @@ A *static group* says up front how many cycles it takes
 (`m.static_group("cls_write", 1)`: exactly one), and `cb.static_seq` runs
 static groups back to back with no checks in between. The GPU's inner
 loops use them, because every cycle saved there is saved 8 192 times
-([6.8](#68-where-the-cycles-go)).
+([6.11](#611-where-the-cycles-go)).
 
 ### 5.5 calyx-py and the build steps
 
@@ -509,23 +513,203 @@ cb.while_with(in_screen, cb.static_seq(flip_read, flip_write))
 The two can't be one cycle, because a RAM read takes a cycle to answer.
 They could overlap: read byte `i + 1` while writing byte `i`. That would
 make the copy about a third faster, but the frame budget doesn't need it
-([6.8](#68-where-the-cycles-go)), so the simpler loop stays.
+([6.11](#611-where-the-cycles-go)), so the simpler loop stays.
 
-### 6.8 Where the cycles go
+### 6.8 Always-on logic, written as expressions
 
-*Measured* in the P1 tests:
+From P2 on, the core needs a lot of always-on logic: adders, comparators,
+bit slices. Each is a cell whose inputs are wired with continuous
+assignments ([5.2](#52-cells-groups-and-done)). Spelled out, one
+comparison takes five lines:
 
-| | Cycles | At 100 MHz | Per byte |
+```python
+x_swap_cell = m.lt(18, "x_swap")
+with m.continuous:
+    x_swap_cell.left = rx1
+    x_swap_cell.right = rx0
+x_swap = x_swap_cell.out
+```
+
+So `gpu.py` has small helpers that do exactly that and return the cell's
+output. The same comparison becomes:
+
+```python
+x_swap = op2("lt", 18, "x_swap", rx1, rx0)    # rx1 < rx0, 18 bits wide
+```
+
+| Helper | Makes | Hardware |
+|---|---|---|
+| `op2(kind, width, name, a, b)` | `add`, `sub`, `lt`, `le`, `gt`, `ge`, `eq`, `and_`, `or_`, `xor`, `lsh`, `rsh` | an adder, comparator, gate or shifter |
+| `bits(name, src, width, lo, hi)` | bits `lo` to `hi` of `src` | just wires |
+| `pad(name, src, width, new_width)` | `src` with zeros on top | just wires |
+| `cat(name, hi, hi_width, lo, lo_width)` | the two side by side, `hi` on top | just wires |
+| `not_(name, src, width)` | every bit flipped | inverters |
+
+Every call is one piece of hardware that exists all the time, not a step
+that runs. The name is the cell's name in the generated SystemVerilog,
+which helps when reading it.
+
+### 6.9 The draw-state commands
+
+The *draw state* ([milestone2.md 4.3](planning/milestone2.md#43-draw-state))
+is a handful of registers that later drawing uses. Each command that sets
+one is a one-cycle group:
+
+| Command | Group | Does |
+|---|---|---|
+| `CAMERA` | `set_camera` | `cam_x` = bits 15–0 of `a0`, `cam_y` = bits 31–16 |
+| `SET_COLOR` | `set_color` | `pen` = the header's colour (bits 3–0) |
+| `PAL` | `set_draw_pal` or `set_screen_pal` | one palette entry ([below](#pal-one-entry-of-a-64-bit-palette)) |
+| `PAL_RESET` | `pal_reset` | both palettes to identity; only colour 0 transparent |
+| `PALT` | `set_palt` | `transparent` = the header's 16 flag bits |
+
+Transparency only matters to sprites (P4). Until then `PALT` sets a
+register nothing reads; the reference model behaves the same.
+
+#### PAL: one entry of a 64-bit palette
+
+A palette is 16 entries of 4 bits in one 64-bit register
+([6.5](#65-reset)). `PAL`'s flags say which entry (`c0`, bits 3–0), its new
+value (`c1`, bits 7–4) and which palette (bit 8). Changing entry `c0`
+means clearing its 4 bits and putting `c1` there:
+
+```
+new = (pal AND NOT (0xF << 4·c0)) OR (c1 << 4·c0)
+```
+
+For `c0` = 2, `c1` = 9: `0xF << 8` is `0x...0F00`; `NOT` of that is a mask
+with a hole where entry 2 is; `9 << 8` is `0x...0900`, which fills the
+hole. In `gpu.py` each part is one cell: two shifters (`pal_mask`,
+`pal_entry`), an inverter (`pal_hole`), then an AND and an OR per palette.
+`4·c0` costs nothing: it is `c0` with two zero bits put underneath
+(`cat`), as multiplying by 4 is in binary.
+
+Bit 8 picks the palette with an `if`, between two groups that each write
+one register.
+
+### 6.10 The walker: drawing rectangles
+
+The *walker* is the core's one drawing loop. Every drawing command sets up
+a *job*, a rectangle on the screen, and runs it. In P2 the walker has two
+modes, which are simply the command's own opcode, still in `hdr`:
+`RECTFILL` draws every pixel of the job, and `RECT` only those on its edge.
+P4 adds sprites and text.
+
+![Left: a rectangle partly off the left and bottom of the screen; only its on-screen part is visited, row by row, from x_first to x_last and down to y_last. Right: one pixel at odd x replaces the high half of its screen byte and keeps the low half](img/gpu-hw-walker.svg)
+
+#### Positions in offset form
+
+Coordinates in commands are signed 16-bit numbers, and the camera is
+subtracted from them, so a screen position can be anything from −65 535 to
+65 535. Rather than work with negative numbers, the walker stores every
+position *in offset form*: shifted up so that the smallest is still
+positive. Then every comparison is an ordinary unsigned one.
+
+Two steps get there:
+
+1. A signed 16-bit coordinate `c` becomes `c XOR 0x8000`. Flipping the top
+   bit maps −32 768…32 767 onto 0…65 535 in the same order: −32 768 → 0,
+   −1 → `0x7FFF`, 0 → `0x8000`, 32 767 → `0xFFFF`.
+2. Position = that + `0x10000` − (the camera, done the same way). This is
+   at least 1 and at most `0x1FFFF`, so it fits in 18 bits.
+
+On the screen, column 0 is position `0x10000` and column 127 is `0x1007F`.
+The low 7 bits of an on-screen position are the column itself.
+
+#### Setting up the job
+
+`rect_job` writes the rectangle's edges, as positions, into four 18-bit
+registers: `ex0`, `ex1` (first and last column) and `ey0`, `ey1` (first and
+last row). The corners can come in either order (R1-U2), so each pair is
+compared (`x_swap`: is `rx1 < rx0`?), and guarded assignments put the
+smaller one in `ex0`:
+
+```python
+ex0.in_ = ~x_swap @ rx0
+ex0.in_ = x_swap @ rx1
+```
+
+A register can have two assignments to its input as long as their guards
+(`x_swap` and not `x_swap`) are never true at once. This is how Calyx
+writes a choice between two values: a *multiplexer*.
+
+#### Clipping
+
+The job may be partly or wholly off the screen. `job_visible` is a wire,
+true when some part is on it: `ex0 ≤ 0x1007F`, `ex1 ≥ 0x10000`, and the
+same for the rows. If it is false, the command is finished.
+
+Otherwise `walk_start` works out the part to visit, in four 8-bit registers:
+`x_first` is 0 if the job starts left of the screen, else the low bits of
+`ex0`; `x_last` is 127 if it ends right of the screen, else the low bits of
+`ex1`; the same for rows, with the row counter `py` starting at the first
+row. Pixels off the screen are never visited, so they cost no time: a
+rectangle from −32 768 to 32 767 takes no longer than one the size of the
+screen.
+
+`RECT` still decides its edges from the unclipped `ex0`…`ey1`: a rectangle
+whose left edge is off the screen has no left edge to draw.
+
+#### The loops
+
+```python
+walk = if job_visible: [
+    walk_start,
+    while py <= y_last: [
+        row_start,                                # px = x_first
+        while px <= x_last: static_seq(pix_read, pix_write),
+        row_next,                                 # py = py + 1
+    ],
+]
+```
+
+`px` and `py` are 8 bits: they count up to 128, one past the last column or
+row, which ends the loop.
+
+#### One pixel
+
+Everything a pixel needs is always-on logic computed from `px`, `py` and
+the draw state, ready before the pixel's first step:
+
+- **Drawn or not**: the wire `draw` is `is_rectfill OR (is_rect AND
+  on_edge)`. `on_edge` compares the pixel's position with the four edges
+  (`px` is turned back into a position by putting `0x100` above its 8
+  bits: `0x10000 + px`).
+- **Colour**: the draw palette shifted right by 4 · `pen`; its low 4 bits
+  are the colour to draw (`pal_lookup`, `pix`).
+- **Address**: a screen byte holds two pixels, so its address is
+  `0x6000 + 64 · y + x / 2`. In bits that is three fixed bits `011`
+  (`0x6000`), then the 7 bits of `y`, then bits 6–1 of `x`: three `cat`s,
+  no adder.
+- **The new byte**: for even `x`, the old byte's high half and the colour
+  in the low half; for odd `x`, the other way round (`with_lo`, `with_hi`).
+
+Then two one-cycle steps, as in `FLIP`:
+
+1. `pix_read`: ask VRAM for the byte.
+2. `pix_write`: write back `with_hi` or `with_lo`, whichever `x` needs, and
+   move `px` on. VRAM's `read_data` now holds the old byte
+   ([4.3](#43-the-ram)), so the new byte is right in this cycle. If `draw` is
+   0, `content_en` and `write_en` stay low, and nothing changes.
+
+### 6.11 Where the cycles go
+
+*Measured* in the tests:
+
+| | Cycles | At 100 MHz | Per byte or pixel |
 |---|---|---|---|
-| `FLIP` | 24 593 | 0.25 ms | 3 |
-| `CLS` | about 16 400 | 0.16 ms | 2 |
-| Any other command (reading, checking, choosing) | about 12–16 | | |
+| `FLIP` | 24 593 | 0.25 ms | 3 per byte |
+| `CLS` | about 16 400 | 0.16 ms | 2 per byte |
+| `RECTFILL`, the whole screen | 50 328 | 0.50 ms | 3 per pixel, plus 3 per row |
+| `RECTFILL`, one pixel | 36 | | |
+| Other commands (reading, checking, choosing, one-cycle groups) | about 12–16 | | |
 
 Each pass of a `while` loop costs one cycle on top of its body: one to test
 the condition. That is why `CLS`, a one-cycle body, takes 2 cycles a byte,
-and `FLIP`'s two-cycle body takes 3.
+and `FLIP`'s and the walker's two-cycle bodies take 3.
 
-A frame at 60 fps is 1 666 666 cycles. `CLS` plus `FLIP` use 2.5% of it.
+A frame at 60 fps is 1 666 666 cycles. `CLS` plus `FLIP` use 2.5% of it;
+filling the whole screen once more adds 3%.
 The design's estimate for a whole game frame is about 10%
 ([milestone2.md 4.5](planning/milestone2.md#45-commands-with-loops-of-their-own)).
 
@@ -547,7 +731,7 @@ by calling the SDK's own functions (`pf8g_cls`, `pf8g_flip`, ...), so the
 words are exactly what a game would send. For malformed commands it writes
 headers by hand.
 
-P1's traces:
+The traces so far:
 
 | Trace | What it checks |
 |---|---|
@@ -555,6 +739,11 @@ P1's traces:
 | `cls` | `CLS` in each of the 16 colours, each followed by `FLIP` |
 | `reset` | `RESET` between frames changes no pixels |
 | `malformed` | Unknown opcodes and wrong argument counts are skipped and counted, and the commands after them still run |
+| `rect` | Inclusive corners (R1-U1), reversed corners (R1-U2), one-pixel and one-pixel-wide shapes, both halves of a byte |
+| `rect_clip` | Rectangles partly or wholly off each side of the screen (R1-U8), up to the full 16-bit range |
+| `camera` | The camera moving every shape, including values that push positions past 16 bits |
+| `palette` | Draw and screen palettes, every entry, `PAL_RESET`, `PALT`, `RESET` |
+| `rect_random` | 8 frames of rectangles, camera and palette changes from a fixed pseudo-random sequence |
 
 ### 7.2 The lockstep test bench
 
@@ -575,9 +764,16 @@ It reads the GPU's memories directly from the Verilator model
 written `__DOT__`), which is what the `public_flat_rw` comment in
 [4.3](#43-the-ram) allows.
 
-To check that the bench catches mistakes, the colour shift in `CLS` was
-once changed from 4 to 3 on purpose: three of the four tests failed at the
-first frame with a non-zero colour, as they should.
+To check that the bench catches mistakes, bugs were put in on purpose and
+the tests run, then the bugs taken out again:
+
+| Bug put in | Tests that failed |
+|---|---|
+| `CLS` shifts the colour by 3, not 4 | `cls`, `reset`, `malformed` |
+| The screen ends at column 128, not 127 | `rect_clip` |
+| Reversed corners not swapped in x | `rect`, `rect_random` |
+| `RECT` tests its top edge where its bottom should be | `rect`, `rect_clip`, `camera`, `rect_random` |
+| Pixels coloured through the screen palette, not the draw palette | `palette`, `rect_random` |
 
 ### 7.3 Running the tests
 
@@ -602,7 +798,8 @@ busy cycles per frame: avg 40993, max 40993 (FLIP avg 24593, max 24593)
 ```
 
 Options: `-n <frames>` stops after that many `FLIP`s; `-o <prefix>` names
-the files written on a failure.
+the files written on a failure; `-f <file>` writes every frame the GPU
+displays, to look at with `pf8frame png` ([7.4](#74-when-a-test-fails)).
 
 ### 7.4 When a test fails
 
@@ -628,10 +825,9 @@ build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.ref.frames 0 ref.png 
 Each phase adds its part to this guide
 ([milestone2.md 3](planning/milestone2.md#3-phases)):
 
-- P2: the draw-state commands, and the *walker*, the shared loop that
-  draws every shape pixel by pixel ([milestone2.md 4.4](planning/milestone2.md#44-the-shared-drawing-loop)).
 - P3: `VRAM_WRITE` and `VRAM_READ`, and the read-back FIFO.
-- P4: sprites, text and the map.
+- P4: sprites, text and the map: the walker's other two modes, and a
+  third step per pixel that reads the sprite sheet.
 - P5: random command streams.
 - P6: the whole game, frame by frame.
 - P7: the FPGA build: how big the GPU is, and how fast it can run.
@@ -653,7 +849,11 @@ Each phase adds its part to this guide
 | First-word fall-through | A FIFO whose oldest word is on its output before it is popped |
 | FPGA | Field-programmable gate array: a chip whose wiring is loaded from a file |
 | Group | A Calyx step: assignments that take effect while it runs, and a `done` |
+| Draw state | Registers that drawing commands use: camera, colour, palettes, transparency |
 | Instantiate | Place a copy of a module in a design and connect its ports |
+| Job | A walker's task: a rectangle on the screen and a mode |
+| Multiplexer | Hardware that picks one of several values; in Calyx, guarded assignments to one input |
+| Offset form | A number shifted up so it is never negative, letting unsigned comparisons order signed values |
 | Port | A module's input or output; or one access path into a memory |
 | Register | Storage that takes a new value only at a clock edge |
 | Rising edge | The moment the clock goes from 0 to 1 |
@@ -663,7 +863,7 @@ Each phase adds its part to this guide
 | Trace | A file of GPU command words |
 | Verilator | Turns SystemVerilog into a fast C++ simulation |
 | Vivado | AMD's tool that builds a design for their FPGAs |
-| Walker | The GPU's shared pixel loop (P2) |
+| Walker | The GPU's shared drawing loop, which visits each pixel of a job |
 
 ## Appendix B. Files
 

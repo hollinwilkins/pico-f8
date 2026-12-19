@@ -1,6 +1,6 @@
 # Milestone 2: the GPU subset in simulation
 
-Status: designed and reviewed; P1 done, P2 next. Research doc
+Status: designed and reviewed; P1 and P2 done, P3 next. Research doc
 [R6](../research/r6-gpu-building-blocks.md) came first (*from user*); this
 design follows from it. M2-I4 waits for Vivado. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -87,7 +87,7 @@ In order. Each phase ends with tests that pass against the reference model.
 | Phase | Status | Where |
 |---|---|---|
 | P1 harness, command reader, `CLS`, `FLIP` | Done: 4 traces match | `hw/gpu/` |
-| P2 draw state and rectangles | Not started | |
+| P2 draw state and rectangles | Done: 9 traces match | `hw/gpu/` |
 | P3 `VRAM_WRITE` and `VRAM_READ` | Not started | |
 | P4 sprites, text and the map | Not started | |
 | P5 random and malformed commands | Not started | |
@@ -241,16 +241,27 @@ the whole screen.
 
 R6 found that every extra drawing loop makes simulation slower
 ([R6 8](../research/r6-gpu-building-blocks.md#8-tool-and-simulation-speed-m2-i3)),
-so all drawing commands share one loop, a Calyx component called `walker`.
-A command sets up a *job* and calls the walker; the walker visits every
-pixel of the job's rectangle, row by row.
+so all drawing commands share one loop, the *walker*. A command sets up a
+*job* and runs the walker; the walker visits every pixel of the job's
+rectangle that is on the screen, row by row.
+
+Changed in P2 (*from Claude, tentative*):
+
+- The walker is a set of groups inside the core, not a separate Calyx
+  component. A component would need VRAM passed to it by reference; groups
+  in the core reach VRAM directly, and there is still only one loop.
+- The walker clips the job to the screen before it starts, instead of
+  visiting every pixel and dropping those off the screen. The result is the
+  same (R1-U8), but a command can never take more than 16 384 pixels'
+  time: a rectangle from −32 768 to 32 767 would otherwise take billions of
+  cycles. `RECT` still decides its edges from the unclipped corners.
 
 **The job:**
 
 | Field | Meaning |
 |---|---|
 | Mode | `FILL` (`RECTFILL`), `OUTLINE` (`RECT`), `SPRITE` (`SPR`, `MAP`) or `GLYPH` |
-| x, y, width, height | The rectangle on the screen, before the camera |
+| Edges | The rectangle's first and last column and row, camera already subtracted ([4.6](#46-number-sizes)) |
 | Source x, y | `SPRITE`: the top-left pixel on the sprite sheet |
 | Flip x, flip y | `SPRITE`: read the source backwards |
 | Font row address | `GLYPH`: where the character's 8 rows start |
@@ -266,17 +277,20 @@ pixel of the job's rectangle, row by row.
    (the row byte is read once, at the start of each row).
 2. **Transparency.** `SPRITE` only: drop the pixel if its source colour is
    marked transparent. This comes before the palette, as in PICO-8.
-3. **Screen position.** Subtract the camera. Drop the pixel if it falls
-   outside the 128 × 128 screen (R1-U8).
+3. **Screen position.** The camera is subtracted when the job is set up,
+   and only on-screen pixels are visited (R1-U8).
 4. **Draw palette.** Look up the colour's replacement.
 5. **Write.** Read the screen byte, replace this pixel's half, write it
    back ([R6 7](../research/r6-gpu-building-blocks.md#7-cycles-per-pixel-m2-i2)).
 
-Every pixel takes the same three one-cycle steps, whatever the mode: read
-the source (unused outside `SPRITE`), read the screen, write the screen. A
+Every pixel takes the same one-cycle steps, whatever the mode: read the
+source (P4; unused outside `SPRITE`), read the screen, write the screen. A
 dropped pixel goes through the same steps with the write turned off. Fixed
-timing keeps the walker simple and lets Calyx schedule it without waiting,
-at about 4 cycles a pixel plus a few per row.
+timing keeps the walker simple and lets Calyx schedule it without waiting.
+P2's walker has the last two steps only: *measured*, 3 cycles a pixel and
+3 a row (50 328 cycles for a full-screen `RECTFILL`); a one-pixel
+rectangle takes 36 cycles from header to finish. P4's source read adds one
+cycle a pixel.
 
 ### 4.5 Commands with loops of their own
 
@@ -296,11 +310,18 @@ test bench reads continuously.
 ### 4.6 Number sizes
 
 - Command coordinates are signed 16-bit. A sprite block can be 255 × 8 =
-  2 040 pixels wide, so screen coordinates are computed in **18-bit
-  signed** numbers: position (16 bits) plus offset (12 bits), minus the
-  camera (16 bits), never overflows 18 bits.
-- Comparisons on coordinates use Calyx's signed primitives (`std_slt` and
-  others).
+  2 040 pixels wide, so screen positions are computed in **18-bit**
+  numbers: position (16 bits) plus offset (12 bits), minus the camera (16
+  bits), never overflows 18 bits.
+- Changed in P2 (*from Claude, tentative*): positions are kept in
+  *offset* form, so every comparison is an unsigned one. A signed 16-bit
+  coordinate *c* becomes *c* XOR `0x8000` (0–65 535, in the same order),
+  and a screen position *s* (coordinate minus camera) becomes
+  *s* + `0x10000`. The screen's columns 0–127 are then `0x10000`–`0x1007F`,
+  and no position is ever below 1. The design first planned Calyx's signed
+  primitives (`std_slt`, `std_signext` and others); offset form uses one
+  kind of comparison throughout, so a signed and an unsigned compare can
+  never be mixed up, and the screen test is one compare per edge.
 - VRAM addresses are 16 bits and wrap, as in the reference model
   (`& 0xFFFF`).
 

@@ -9,6 +9,7 @@
 //   -n frames   stop after this many FLIPs (default: the whole trace)
 //   -o prefix   on a mismatch, write <prefix>.hw.frames and <prefix>.ref.frames
 //               (tools/pf8frame format) with the two displayed frames
+//   -f file     write every frame the GPU displays to this frame file
 //
 // What is compared, once the GPU reports idle (every word sent is finished):
 // all of VRAM, the display buffer, the display palette, the error count and
@@ -156,19 +157,26 @@ std::vector<uint32_t> load_trace(const char *path)
 
 int main(int argc, char **argv)
 {
-    const char *trace = nullptr, *out_prefix = nullptr;
+    const char *trace = nullptr, *out_prefix = nullptr, *frames_path = nullptr;
     long max_frames = -1;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "-n") && i + 1 < argc) max_frames = std::atol(argv[++i]);
         else if (!std::strcmp(argv[i], "-o") && i + 1 < argc) out_prefix = argv[++i];
+        else if (!std::strcmp(argv[i], "-f") && i + 1 < argc) frames_path = argv[++i];
         else if (!trace) trace = argv[i];
         else trace = nullptr, i = argc;
     }
     if (!trace) {
-        std::fprintf(stderr, "usage: %s <trace> [-n frames] [-o out-prefix]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <trace> [-n frames] [-o out-prefix] [-f frames-out]\n", argv[0]);
         return 2;
     }
     std::vector<uint32_t> words = load_trace(trace);
+
+    FILE *frames_out = nullptr;
+    if (frames_path && !(frames_out = std::fopen(frames_path, "wb"))) {
+        std::perror(frames_path);
+        return 2;
+    }
 
     static pf8ref ref;
     pf8ref_init(&ref);
@@ -222,6 +230,11 @@ int main(int argc, char **argv)
         char when[64];
         std::snprintf(when, sizeof when, "frame %ld", frames);
         if (!compare(b, ref, when, out_prefix)) return 1;
+        if (frames_out) {
+            static uint8_t shown[PF8G_SCREEN_W * PF8G_SCREEN_H];
+            hw_frame(b, shown);
+            std::fwrite(shown, 1, sizeof shown, frames_out);
+        }
         frames++;
     }
 
@@ -232,6 +245,7 @@ int main(int argc, char **argv)
     }
     if (!compare(b, ref, "end of trace", out_prefix)) return 1;
 
+    if (frames_out) std::fclose(frames_out);
     std::printf("%ld frames match, %ld errors counted\n", frames, (long)ref.errors);
     if (frames) {
         std::printf("busy cycles per frame: avg %ld, max %ld (FLIP avg %ld, max %ld)\n",

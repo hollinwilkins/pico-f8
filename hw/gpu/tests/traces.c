@@ -78,6 +78,141 @@ static void t_malformed(void)
     pf8g_flip();
 }
 
+// ---- P2: draw state and rectangles -------------------------------------------------
+
+// Corners are inclusive (R1-U1) and may come in either order (R1-U2); both
+// halves of a screen byte, and single-pixel and one-pixel-wide shapes.
+static void t_rect(void)
+{
+    pf8g_cls(1);
+    pf8g_rectfill(10, 10, 20, 15);          // even to even...
+    pf8g_set_color(8);
+    pf8g_rectfill(31, 11, 31, 11);          // one pixel, odd x
+    pf8g_rectfill(32, 11, 32, 11);          // one pixel, even x
+    pf8g_rectfill(45, 30, 41, 20);          // reversed corners
+    pf8g_set_color(12);
+    pf8g_rect(50, 50, 60, 60);              // outline
+    pf8g_rect(71, 50, 61, 61);              // outline, reversed in x
+    pf8g_rect(80, 70, 80, 90);              // a one-pixel-wide outline is a line
+    pf8g_rect(85, 70, 99, 70);
+    pf8g_rect(100, 100, 100, 100);
+    pf8g_set_color(0);
+    pf8g_rect(1, 1, 126, 126);              // just inside the screen
+    pf8g_flip();
+}
+
+// Shapes partly or wholly off each side of the screen are clipped (R1-U8).
+static void t_rect_clip(void)
+{
+    static const int boxes[][4] = {
+        {-5, 10, 4, 20},     {123, 30, 132, 40},  {20, -6, 30, 3},     {40, 124, 50, 140},
+        {-1, -1, 128, 128},  {0, 0, 0, 0},        {127, 127, 127, 127}, {128, 0, 140, 127},
+        {0, 128, 127, 130},  {-20, 0, -1, 127},   {0, -20, 127, -1},   {-32768, 60, 32767, 61},
+        {64, -32768, 65, 32767}, {32767, 32767, 32767, 32767}, {-32768, -32768, -32768, -32768},
+    };
+    pf8g_cls(0);
+    for (unsigned i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
+        pf8g_set_color(1 + i % 15);
+        pf8g_rectfill(boxes[i][0], boxes[i][1], boxes[i][2], boxes[i][3]);
+    }
+    pf8g_flip();
+    pf8g_cls(0);
+    for (unsigned i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
+        pf8g_set_color(1 + i % 15);
+        pf8g_rect(boxes[i][0], boxes[i][1], boxes[i][2], boxes[i][3]);
+    }
+    pf8g_flip();
+}
+
+// The camera moves every shape; extreme camera values push coordinates
+// past 16 bits, which must not wrap back onto the screen.
+static void t_camera(void)
+{
+    static const int cams[][2] = {
+        {0, 0}, {10, -7}, {-30, 25}, {127, 127}, {-128, 0}, {32767, 0}, {-32768, -32768}, {0, 32767},
+    };
+    for (unsigned i = 0; i < sizeof cams / sizeof cams[0]; i++) {
+        pf8g_cls(1);
+        pf8g_camera(cams[i][0], cams[i][1]);
+        pf8g_set_color(7);
+        pf8g_rectfill(20, 20, 60, 40);
+        pf8g_rect(-10, -10, 10, 10);
+        pf8g_rect(32760, 32760, 32767, 32767);
+        pf8g_rectfill(-32768, -32768, -32760, -32700);
+        pf8g_rect(cams[i][0] + 3, cams[i][1] + 3, cams[i][0] + 9, cams[i][1] + 9);  // always on screen
+        pf8g_flip();
+    }
+    pf8g_reset();  // camera back to 0
+    pf8g_rectfill(0, 0, 3, 3);
+    pf8g_flip();
+}
+
+// Draw palette recolours shapes; screen palette goes out with FLIP; RESET,
+// PAL_RESET and SET_COLOR behave as in the reference model.
+static void t_palette(void)
+{
+    pf8g_cls(0);
+    pf8g_rectfill(0, 0, 9, 9);              // colour 6: the starting colour (R1-U4)
+    pf8g_pal(6, 11, PF8G_PAL_DRAW);
+    pf8g_rectfill(10, 0, 19, 9);            // drawn as 11
+    pf8g_pal(0, 15, PF8G_PAL_DRAW);
+    pf8g_pal(15, 3, PF8G_PAL_DRAW);
+    pf8g_set_color(15);
+    pf8g_rectfill(20, 0, 29, 9);            // drawn as 3
+    pf8g_set_color(0);
+    pf8g_rect(30, 0, 39, 9);                // drawn as 15
+    pf8g_cls(2);                            // CLS ignores the draw palette
+    pf8g_rectfill(40, 0, 49, 9);
+    pf8g_pal(2, 9, PF8G_PAL_SCREEN);
+    pf8g_pal(9, 4, PF8G_PAL_SCREEN);
+    pf8g_flip();                            // displayed through the screen palette
+    for (int c = 0; c < 16; c++) {          // every entry of both palettes
+        pf8g_pal(c, 15 - c, PF8G_PAL_DRAW);
+        pf8g_pal(c, (c * 7) & 15, PF8G_PAL_SCREEN);
+    }
+    for (int c = 0; c < 16; c++) {
+        pf8g_set_color(c);
+        pf8g_rectfill(c * 8, 20, c * 8 + 7, 40);
+    }
+    pf8g_flip();
+    pf8g_palt(3, true);                     // no visible effect until sprites (P4)
+    pf8g_palt_mask(0x1234);
+    pf8g_pal_reset();
+    pf8g_rectfill(0, 50, 127, 60);
+    pf8g_flip();
+    pf8g_pal(6, 1, PF8G_PAL_DRAW);
+    pf8g_pal(1, 2, PF8G_PAL_SCREEN);
+    pf8g_reset();                           // both palettes and the colour back to the start
+    pf8g_rectfill(0, 70, 127, 80);
+    pf8g_flip();
+}
+
+// Many rectangles from a fixed pseudo-random sequence, with the camera and
+// palette changing between them.
+static uint32_t rng = 12345;
+static int rnd(int n)
+{
+    rng = rng * 1103515245u + 12345u;
+    return (int)((rng >> 16) % (uint32_t)n);
+}
+
+static void t_rect_random(void)
+{
+    for (int frame = 0; frame < 8; frame++) {
+        pf8g_cls(rnd(16));
+        for (int i = 0; i < 60; i++) {
+            switch (rnd(8)) {
+            case 0: pf8g_camera(rnd(80) - 40, rnd(80) - 40); break;
+            case 1: pf8g_pal(rnd(16), rnd(16), rnd(2) ? PF8G_PAL_SCREEN : PF8G_PAL_DRAW); break;
+            case 2: pf8g_set_color(rnd(16)); break;
+            case 3: pf8g_rect(rnd(200) - 40, rnd(200) - 40, rnd(200) - 40, rnd(200) - 40); break;
+            default: pf8g_rectfill(rnd(200) - 40, rnd(200) - 40, rnd(200) - 40, rnd(200) - 40); break;
+            }
+        }
+        pf8g_flip();
+    }
+}
+
 // ---- the list of traces --------------------------------------------------------
 
 static const struct {
@@ -88,6 +223,11 @@ static const struct {
     {"cls", t_cls},
     {"reset", t_reset},
     {"malformed", t_malformed},
+    {"rect", t_rect},
+    {"rect_clip", t_rect_clip},
+    {"camera", t_camera},
+    {"palette", t_palette},
+    {"rect_random", t_rect_random},
 };
 
 int main(int argc, char **argv)
