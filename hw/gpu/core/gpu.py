@@ -38,6 +38,10 @@ def build():
     m.input("cmd_valid", 1)    # the FIFO has a word
     m.input("cmd_data", 32)    # the oldest word
     m.output("cmd_pop", 1)     # take it
+    # The read-back FIFO, for VRAM_READ's words.
+    m.input("rb_full", 1)      # no room: wait
+    m.output("rb_push", 1)     # put rb_word in it
+    m.output("rb_word", 32)
     # Status for the outside world.
     m.output("idle", 1)        # waiting for a command with the FIFO empty
     m.output("flips", 32)      # frames finished
@@ -506,6 +510,118 @@ def build():
         ]),
     ])
 
+    # ---- VRAM_WRITE and VRAM_READ (P3) ------------------------------------------------
+    # Both move bytes between VRAM and 32-bit words, low byte first, one byte
+    # a step, and share their registers:
+    mem_addr = m.reg(16, "mem_addr")   # next VRAM address; wraps at 64 KB
+    mem_left = m.reg(32, "mem_left")   # bytes still to move
+    data = m.reg(32, "data")           # the word being unpacked or packed
+    bk = m.reg(3, "bk")                # bytes of it done, 0..4
+    mem_addr_next = op2("add", 16, "mem_addr_next", mem_addr.out, cb.const(16, 1))
+    mem_left_next = op2("sub", 32, "mem_left_next", mem_left.out, cb.const(32, 1))
+    bk_next = op2("add", 3, "bk_next", bk.out, cb.const(3, 1))
+
+    with m.group("mem_start") as mem_start:    # a0 = address, a1 = length
+        mem_addr.in_ = bits("a0_addr", args[0].out, 32, 0, 15)
+        mem_addr.write_en = cb.HI
+        mem_left.in_ = args[1].out
+        mem_left.write_en = cb.HI
+        mem_start.done = mem_left.done
+
+    bytes_left = m.neq(32, "bytes_left")
+    with m.comb_group("bytes_left_cond") as bytes_left_cond:
+        bytes_left.left = mem_left.out
+        bytes_left.right = cb.const(32, 0)
+    # More bytes, and room in this word: (mem_left != 0) and (bk != 4).
+    word_more = m.and_(1, "word_more")
+    word_left_ne, bk_ne_4 = m.neq(32, "word_left_ne"), m.neq(3, "bk_ne_4")
+    with m.comb_group("word_more_cond") as word_more_cond:
+        word_left_ne.left = mem_left.out
+        word_left_ne.right = cb.const(32, 0)
+        bk_ne_4.left = bk.out
+        bk_ne_4.right = cb.const(3, 4)
+        word_more.left = word_left_ne.out
+        word_more.right = bk_ne_4.out
+
+    # VRAM_WRITE: the length must fit in the data words the command carries,
+    # (count - 2) * 4 bytes, or it is an error and nothing is written. This
+    # is known before any data word is taken.
+    data_bytes = pad("data_bytes", cat("data_words_x4", op2("sub", 8, "data_words", count.out, cb.const(8, 2)), 8,
+                                       cb.const(2, 0), 2), 10, 32)
+    length_ok = op2("le", 32, "length_ok", args[1].out, data_bytes)
+
+    # Take the next data word from the command FIFO (waiting if it is not
+    # there yet), like read_arg.
+    with m.group("vw_take") as vw_take:
+        data.in_ = this.cmd_data
+        data.write_en = this.cmd_valid
+        this.cmd_pop = this.cmd_valid
+        left.in_ = left_next.out
+        left.write_en = this.cmd_valid
+        bk.in_ = cb.const(3, 0)
+        bk.write_en = this.cmd_valid
+        vw_take.done = data.done
+    # Write its low byte, then shift the next byte down: one cycle a byte.
+    with m.static_group("vw_byte", 1):
+        vram.addr0 = mem_addr.out
+        vram.write_data = bits("data_low", data.out, 32, 0, 7)
+        vram.write_en = cb.HI
+        vram.content_en = cb.HI
+        data.in_ = op2("rsh", 32, "data_shifted", data.out, cb.const(32, 8))
+        data.write_en = cb.HI
+        mem_addr.in_ = mem_addr_next
+        mem_addr.write_en = cb.HI
+        mem_left.in_ = mem_left_next
+        mem_left.write_en = cb.HI
+        bk.in_ = bk_next
+        bk.write_en = cb.HI
+
+    vram_write = [mem_start, cb.if_(length_ok, [
+        cb.while_with(cb.CellAndGroup(bytes_left, bytes_left_cond), [
+            vw_take,
+            cb.while_with(cb.CellAndGroup(word_more, word_more_cond), m.get_group("vw_byte")),
+        ]),
+    ], count_error)]
+
+    # VRAM_READ: fill a word a byte at a time, then push it.
+    with m.group("vr_word_start") as vr_word_start:
+        data.in_ = cb.const(32, 0)
+        data.write_en = cb.HI
+        bk.in_ = cb.const(3, 0)
+        bk.write_en = cb.HI
+        vr_word_start.done = data.done
+    with m.static_group("vr_ask", 1):     # read the byte...
+        vram.addr0 = mem_addr.out
+        vram.content_en = cb.HI
+    byte_at = op2("lsh", 32, "byte_at", pad("read_wide", vram.read_data, 8, 32),
+                  pad("bk_x8", cat("bk_bits", bk.out, 3, cb.const(3, 0), 3), 6, 32))
+    with m.static_group("vr_take", 1):    # ...and put it in place: data |= byte << 8 * bk
+        data.in_ = op2("or_", 32, "data_with_byte", data.out, byte_at)
+        data.write_en = cb.HI
+        mem_addr.in_ = mem_addr_next
+        mem_addr.write_en = cb.HI
+        mem_left.in_ = mem_left_next
+        mem_left.write_en = cb.HI
+        bk.in_ = bk_next
+        bk.write_en = cb.HI
+    # Push the word, waiting while the read-back FIFO is full. The 1-bit
+    # register only exists to give the group a done signal.
+    pushed = m.reg(1, "pushed")
+    with m.group("vr_push") as vr_push:
+        this.rb_word = data.out
+        this.rb_push = ~this.rb_full @ cb.HI
+        pushed.in_ = cb.HI
+        pushed.write_en = ~this.rb_full @ cb.HI
+        vr_push.done = pushed.done
+
+    vram_read = [mem_start,
+                 cb.while_with(cb.CellAndGroup(bytes_left, bytes_left_cond), [
+                     vr_word_start,
+                     cb.while_with(cb.CellAndGroup(word_more, word_more_cond),
+                                   cb.static_seq(m.get_group("vr_ask"), m.get_group("vr_take"))),
+                     vr_push,
+                 ])]
+
     # ---- the command loop -------------------------------------------------------------
     # Choose the command: an if / else-if chain on the is_op wires. Opcodes
     # without hardware yet do nothing (their words are still read).
@@ -518,7 +634,9 @@ def build():
         "PAL": set_pal,
         "PAL_RESET": pal_reset,
         "PALT": set_palt,
-        "RECT RECTFILL": [rect_job, walk],   # one branch for both: the walker's mode is the opcode
+        "RECT RECTFILL": [rect_job, walk],
+        "VRAM_WRITE": vram_write,
+        "VRAM_READ": vram_read,   # one branch for both: the walker's mode is the opcode
     }
     run = cb.ast.Empty()
     for names, body in reversed(list(handlers.items())):

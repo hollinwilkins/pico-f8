@@ -36,6 +36,14 @@ static void raw(uint32_t op, uint32_t count, uint32_t flags, const uint32_t *arg
     for (uint32_t i = 0; i < count; i++) pf8_port_gpu_write(args ? args[i] : 0x12345678u * (i + 1));
 }
 
+// A VRAM_READ without the SDK, whose pf8g_vram_read would need a buffer
+// as big as the read.
+static void raw_read(uint32_t addr, uint32_t len)
+{
+    const uint32_t a[2] = {addr, len};
+    raw(PF8G_OP_VRAM_READ, 2, 0, a);
+}
+
 // ---- P1: RESET, CLS, FLIP and the command reader -------------------------------
 
 // FLIP with nothing drawn: the screen is all zeros.
@@ -213,6 +221,81 @@ static void t_rect_random(void)
     }
 }
 
+// ---- P3: VRAM_WRITE and VRAM_READ ---------------------------------------------------
+
+static uint8_t pattern[4096];
+static void make_pattern(void)
+{
+    for (int i = 0; i < (int)sizeof pattern; i++) pattern[i] = (uint8_t)(i * 37 + 11 + (i >> 8));
+}
+
+// Uploads of every length 0-9 at even and odd addresses, on the screen so
+// they show, plus the edge cases of addresses and sizes.
+static void t_vram_write(void)
+{
+    make_pattern();
+    pf8g_cls(1);
+    for (int len = 0; len <= 9; len++) {
+        pf8g_vram_write(PF8G_SCREEN_BASE + len * 64 * 6, pattern + len, len);            // even
+        pf8g_vram_write(PF8G_SCREEN_BASE + len * 64 * 6 + 64 * 3 + 21, pattern + 50, len); // odd
+    }
+    pf8g_flip();
+    pf8g_vram_write(0xFFFD, pattern, 8);                    // wraps round to address 0
+    pf8g_vram_write(0x16000 + 64 * 100, pattern + 7, 40);   // address bits above 16 are ignored
+    pf8g_vram_write(0x6000 + 64 * 110, pattern, 1012);      // the most one command carries
+    pf8g_vram_write(0x0100, pattern, 3000);                 // split by the SDK into three commands
+    pf8g_rectfill(0, 0, 20, 20);                            // drawing still works
+    pf8g_flip();
+}
+
+// VRAM_WRITE commands whose length doesn't fit their data words are errors;
+// nothing is written and the next command is still read correctly.
+static void t_vram_bad(void)
+{
+    const uint32_t data[] = {0x11111111, 0x22222222, 0x33333333, 0x44444444};
+    uint32_t a[6];
+    pf8g_cls(0);
+    a[0] = 0x6000; a[1] = 5; a[2] = data[0];                    // 5 bytes, 1 word
+    raw(PF8G_OP_VRAM_WRITE, 3, 0, a);
+    a[1] = 0xFFFFFFFFu;                                         // a huge length
+    raw(PF8G_OP_VRAM_WRITE, 3, 0, a);
+    a[1] = 1;                                                   // 1 byte, no words
+    raw(PF8G_OP_VRAM_WRITE, 2, 0, a);
+    a[0] = 0x6100; a[1] = 3; a[2] = data[1]; a[3] = data[2]; a[4] = data[3]; a[5] = data[0];
+    raw(PF8G_OP_VRAM_WRITE, 6, 0, a);                           // 3 bytes, 4 words: fine, extra words skipped
+    a[0] = 0x6200; a[1] = 16;
+    raw(PF8G_OP_VRAM_WRITE, 6, 0, a);                           // exactly fits
+    a[1] = 0;
+    raw(PF8G_OP_VRAM_WRITE, 2, 0, a);                           // nothing to write
+    pf8g_rectfill(0, 30, 10, 40);
+    pf8g_flip();
+}
+
+// Read-backs of every length 0-9 at even and odd addresses, wrapping, the
+// largest the read-back FIFO holds, and reads between drawing.
+static void t_vram_read(void)
+{
+    static uint8_t sink[4096];
+    make_pattern();
+    pf8g_vram_write(0x4000, pattern, 4096);
+    pf8g_vram_write(0xFFF0, pattern + 100, 16);
+    for (int len = 0; len <= 9; len++) {
+        pf8g_vram_read(sink, 0x4000 + len * 10, len);
+        pf8g_vram_read(sink, 0x4100 + len * 10 + 1, len);
+    }
+    pf8g_vram_read(sink, 0xFFFA, 12);       // wraps round to address 0
+    pf8g_vram_read(sink, 0x4000, 4096);     // 1 024 words: fills the read-back FIFO
+    raw_read(0x3000, 20000);                // more than it holds: the GPU must wait for room
+    raw_read(0xF000, 70000);                // more than all of VRAM: wraps round
+    pf8g_cls(5);
+    pf8g_rectfill(10, 10, 50, 50);
+    pf8g_vram_read(sink, PF8G_SCREEN_BASE + 64 * 10, 64);  // what was just drawn
+    pf8g_flip();
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) (void)pf8g_mget(x * 31, y * 9);  // the SDK's own map reads
+    pf8g_flip();
+}
+
 // ---- the list of traces --------------------------------------------------------
 
 static const struct {
@@ -228,6 +311,9 @@ static const struct {
     {"camera", t_camera},
     {"palette", t_palette},
     {"rect_random", t_rect_random},
+    {"vram_write", t_vram_write},
+    {"vram_bad", t_vram_bad},
+    {"vram_read", t_vram_read},
 };
 
 int main(int argc, char **argv)

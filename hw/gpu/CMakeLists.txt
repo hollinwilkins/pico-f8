@@ -27,7 +27,8 @@ target_link_libraries(gpu_traces PRIVATE pf8_sdk)
 
 set(trace_dir "${CMAKE_CURRENT_BINARY_DIR}/traces")
 set(trace_names flip_empty cls reset malformed
-    rect rect_clip camera palette rect_random)
+    rect rect_clip camera palette rect_random
+    vram_write vram_bad vram_read)
 set(trace_files "")
 foreach(t ${trace_names})
     list(APPEND trace_files "${trace_dir}/${t}.trace")
@@ -45,3 +46,9 @@ foreach(t ${trace_names})
         COMMAND "${gpu_tb_EXE}" "${trace_dir}/${t}.trace" -o "${CMAKE_CURRENT_BINARY_DIR}/fail_${t}")
     set_tests_properties(gpu_${t} PROPERTIES LABELS gpu)
 endforeach()
+
+# The same reads with the "CPU" reading slowly, so the read-back FIFO fills
+# and the GPU has to wait for room.
+add_test(NAME gpu_vram_read_slow
+    COMMAND "${gpu_tb_EXE}" "${trace_dir}/vram_read.trace" -r 40 -o "${CMAKE_CURRENT_BINARY_DIR}/fail_vram_read_slow")
+set_tests_properties(gpu_vram_read_slow PROPERTIES LABELS gpu)

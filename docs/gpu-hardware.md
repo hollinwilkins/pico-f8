@@ -1,8 +1,8 @@
 # The pico-f8 GPU hardware: a guide for newcomers
 
-Status: covers milestone 2's first two phases: the command reader, `RESET`,
-`CLS` and `FLIP` (P1); the draw state and rectangles (P2). Later phases add
-their parts to this guide. The design and
+Status: covers milestone 2's first three phases: the command reader,
+`RESET`, `CLS` and `FLIP` (P1); the draw state and rectangles (P2); reading
+and writing VRAM (P3). Later phases add their parts to this guide. The design and
 its reasons are in [milestone2.md](planning/milestone2.md); this guide
 explains how the hardware works, for a reader who has written software but
 never hardware.
@@ -38,7 +38,9 @@ Contents
   - [6.8 Always-on logic, written as expressions](#68-always-on-logic-written-as-expressions)
   - [6.9 The draw-state commands](#69-the-draw-state-commands)
   - [6.10 The walker: drawing rectangles](#610-the-walker-drawing-rectangles)
-  - [6.11 Where the cycles go](#611-where-the-cycles-go)
+  - [6.11 VRAM_WRITE: bytes from the command FIFO](#611-vram_write-bytes-from-the-command-fifo)
+  - [6.12 VRAM_READ: bytes into the read-back FIFO](#612-vram_read-bytes-into-the-read-back-fifo)
+  - [6.13 Where the cycles go](#613-where-the-cycles-go)
 - [7. Testing](#7-testing)
   - [7.1 Traces](#71-traces)
   - [7.2 The lockstep test bench](#72-the-lockstep-test-bench)
@@ -149,6 +151,8 @@ stands in for the CPU in milestone 2) it is a handful of signals:
 | `clk`, `reset` | in | The clock; `reset` held high puts everything in its starting state |
 | `cmd_push`, `cmd_data` | in | Push one 32-bit command word into the FIFO this cycle |
 | `cmd_full` | out | The FIFO is full; don't push |
+| `rb_data`, `rb_empty` | out | The oldest word `VRAM_READ` has sent back, and whether there is one |
+| `rb_pop` | in | Take that word |
 | `idle` | out | Every word pushed so far has been run |
 | `flips` | out | How many frames have finished (`FLIP` commands run) |
 | `errors` | out | How many malformed commands were skipped |
@@ -158,7 +162,7 @@ The commands are the ones the SDK sends and the reference model runs
 ([gpu-api.md](gpu-api.md#command-encoding-first-version-subset)): a header
 word with the opcode, argument count and flags, then the argument words.
 
-Inside are four parts:
+Inside are five parts:
 
 - **The command FIFO** ([4.2](#42-the-command-fifo)): a queue of up to 512
   words, so the CPU can push a burst and get on with its work.
@@ -166,10 +170,13 @@ Inside are four parts:
   PICO-8's memory. The screen is the 8 KB at `0x6000`, two pixels a byte.
 - **The display buffer**: 8 KB, the last finished frame. `FLIP` copies the
   screen here; the video output (M4) will read it.
+- **The read-back FIFO**: a second queue, of up to 1 024 words, the other
+  way: `VRAM_READ` puts the bytes it reads here for the CPU to take
+  ([6.12](#612-vram_read-bytes-into-the-read-back-fifo)).
 - **The Calyx core** ([section 6](#6-the-core-part-by-part)): reads
   commands from the FIFO and runs them.
 
-The first three are small SystemVerilog modules we wrote ourselves; the core
+The first four are small SystemVerilog modules we wrote ourselves; the core
 is written in Calyx.
 
 ## 4. Our SystemVerilog building blocks
@@ -253,8 +260,9 @@ model ([7.2](#72-the-lockstep-test-bench)). Vivado ignores it.
 ### 4.4 The top module
 
 [`pf8_gpu.sv`](../hw/gpu/rtl/pf8_gpu.sv) has no logic of its own. It
-instantiates the FIFO, two RAMs (VRAM with 16 address bits, the display
-buffer with 13) and the core, `main`, and connects them. Two lines are worth
+instantiates two FIFOs (commands in, 512 words; read-back out, 1 024
+words), two RAMs (VRAM with 16 address bits, the display buffer with 13)
+and the core, `main`, and connects them. Two lines are worth
 a look:
 
 - `.go(!reset)`: a Calyx component starts when its `go` input goes high.
@@ -328,7 +336,7 @@ A *static group* says up front how many cycles it takes
 (`m.static_group("cls_write", 1)`: exactly one), and `cb.static_seq` runs
 static groups back to back with no checks in between. The GPU's inner
 loops use them, because every cycle saved there is saved 8 192 times
-([6.11](#611-where-the-cycles-go)).
+([6.13](#613-where-the-cycles-go)).
 
 ### 5.5 calyx-py and the build steps
 
@@ -513,7 +521,7 @@ cb.while_with(in_screen, cb.static_seq(flip_read, flip_write))
 The two can't be one cycle, because a RAM read takes a cycle to answer.
 They could overlap: read byte `i + 1` while writing byte `i`. That would
 make the copy about a third faster, but the frame budget doesn't need it
-([6.11](#611-where-the-cycles-go)), so the simpler loop stays.
+([6.13](#613-where-the-cycles-go)), so the simpler loop stays.
 
 ### 6.8 Always-on logic, written as expressions
 
@@ -692,7 +700,69 @@ Then two one-cycle steps, as in `FLIP`:
    ([4.3](#43-the-ram)), so the new byte is right in this cycle. If `draw` is
    0, `content_en` and `write_en` stay low, and nothing changes.
 
-### 6.11 Where the cycles go
+### 6.11 VRAM_WRITE: bytes from the command FIFO
+
+`VRAM_WRITE` is how the CPU fills VRAM: the font, sprites and map at
+start-up. Its words are the address, the length in bytes, then the bytes,
+packed four to a word, first byte in bits 7–0. It is the one command whose
+argument count is not fixed: the SDK sends up to 253 data words in one
+command.
+
+The command reader ([6.2](#62-reading-a-command)) takes only the address
+and the length (into `a0` and `a1`); the data words stay in the FIFO for
+the command itself to take, one at a time, so they need no registers of
+their own.
+
+1. **Check the length.** It must fit in the data words the command carries:
+   `length ≤ (count − 2) × 4`. If not, the command is an error, as in the
+   reference model: `errors` goes up and nothing is written. This is known
+   before any data word is taken, so a bad command never writes half its
+   bytes. (`× 4` is two zero bits put underneath, as in
+   [6.9](#69-the-draw-state-commands).)
+2. **`mem_start`** puts the address (its low 16 bits: addresses wrap at
+   64 KB) in `mem_addr`, and the length in `mem_left`.
+3. **While bytes are left**: `vw_take` waits for the next data word and
+   takes it into `data`, exactly as `read_arg` does, and sets `bk`, the
+   bytes done from this word, to 0. Then, while bytes are left and `bk` is
+   not 4, the static group `vw_byte` writes `data`'s low byte to VRAM, and
+   in the same cycle shifts `data` right by 8 so the next byte comes down,
+   moves the address on and counts one byte done.
+
+Words after the last needed one (a command may carry more than its length
+needs) are left in the FIFO for `drop_word` to throw away, as for any
+command.
+
+### 6.12 VRAM_READ: bytes into the read-back FIFO
+
+`VRAM_READ` is the one way data comes back from the GPU: its address and
+length say which bytes, and the GPU packs them four to a word, the same
+way round as `VRAM_WRITE`, into the read-back FIFO. The SDK uses it for
+`mget`, reading one byte of the map.
+
+It shares `mem_addr`, `mem_left`, `data` and `bk` with `VRAM_WRITE`. For
+each word:
+
+1. `vr_word_start` clears `data` and `bk`.
+2. While bytes are left and `bk` is not 4, two static steps, like a pixel's
+   ([6.10](#610-the-walker-drawing-rectangles)): `vr_ask` asks VRAM for
+   the byte at `mem_addr`; `vr_take` ORs it into `data` at bits `8·bk`
+   upward, and moves the address, the count and `bk` on.
+3. `vr_push` puts `data` into the read-back FIFO, waiting while the FIFO is
+   full.
+
+`vr_push` waits the same way `read_header` does: a 1-bit register,
+`pushed`, is written only when the FIFO has room (`~rb_full`), and its
+`done` ends the group. While the CPU doesn't read, the FIFO stays full and
+the GPU stays in `vr_push`. This is *back-pressure*: a full queue slows
+down whoever fills it, so nothing is ever lost. The reference model does
+something different here ([7.2](#72-the-lockstep-test-bench)).
+
+The FIFO's own push input is also guarded: `pf8_fifo` ignores a push while
+it is full ([4.2](#42-the-command-fifo)). So the core could drive
+`rb_push` high all the time and nothing would go wrong; what must wait for
+room is moving on to the next word.
+
+### 6.13 Where the cycles go
 
 *Measured* in the tests:
 
@@ -702,11 +772,16 @@ Then two one-cycle steps, as in `FLIP`:
 | `CLS` | about 16 400 | 0.16 ms | 2 per byte |
 | `RECTFILL`, the whole screen | 50 328 | 0.50 ms | 3 per pixel, plus 3 per row |
 | `RECTFILL`, one pixel | 36 | | |
+| `VRAM_WRITE` | about 15 per data word | | about 4 per byte |
+| `VRAM_READ` | about 21 per word; 34 for one byte | | about 5 per byte |
 | Other commands (reading, checking, choosing, one-cycle groups) | about 12–16 | | |
 
 Each pass of a `while` loop costs one cycle on top of its body: one to test
 the condition. That is why `CLS`, a one-cycle body, takes 2 cycles a byte,
-and `FLIP`'s and the walker's two-cycle bodies take 3.
+and `FLIP`'s and the walker's two-cycle bodies take 3. The VRAM commands
+add, for each word, a few cycles to take it from or put it into a FIFO
+and to test the outer loop. They run rarely: uploads at start-up and
+one-byte `mget`s.
 
 A frame at 60 fps is 1 666 666 cycles. `CLS` plus `FLIP` use 2.5% of it;
 filling the whole screen once more adds 3%.
@@ -744,6 +819,10 @@ The traces so far:
 | `camera` | The camera moving every shape, including values that push positions past 16 bits |
 | `palette` | Draw and screen palettes, every entry, `PAL_RESET`, `PALT`, `RESET` |
 | `rect_random` | 8 frames of rectangles, camera and palette changes from a fixed pseudo-random sequence |
+| `vram_write` | Uploads of every length 0–9 at even and odd addresses; wrapping at 64 KB; address bits above 16; the largest single command; an upload the SDK splits |
+| `vram_bad` | Lengths that don't fit their data words are errors and write nothing; extra data words are skipped |
+| `vram_read` | Read-backs of every length 0–9 at even and odd addresses; wrapping; 4 KB, 20 KB and 70 KB reads; the SDK's `mget` |
+| `vram_read` with `-r 40` (test `gpu_vram_read_slow`) | The same, with the bench reading only every 40 cycles, so the read-back FIFO fills and the GPU must wait |
 
 ### 7.2 The lockstep test bench
 
@@ -755,9 +834,23 @@ The traces so far:
    (one per cycle, waiting while `cmd_full` is high) and give the same
    words to the reference model.
 3. Before a `FLIP`, wait for `idle`, so the `FLIP` can be timed alone.
-4. After a `FLIP`, wait for `idle` again, then compare: all 64 KB of VRAM,
-   the display buffer, the display palette, `errors` and `flips`.
-5. At the end of the trace, compare once more and print the cycle counts.
+4. After a `FLIP` or `VRAM_READ`, wait for `idle` again, then compare: all
+   64 KB of VRAM, the display buffer, the display palette, `errors` and
+   `flips`.
+5. Every cycle, act as the CPU on the read-back FIFO: if there is a word,
+   take it and check it against the reference model's next read-back
+   word.
+6. At the end of the trace, compare once more and print the cycle counts.
+
+**The one place the bench helps the reference model.** The model runs a
+command all at once, the moment its last word arrives, and its read-back
+queue holds 1 024 words; a longer `VRAM_READ` would overflow it, which the
+model counts as an error. The GPU instead waits for the CPU
+([6.12](#612-vram_read-bytes-into-the-read-back-fifo)). So the bench hands
+the model a long read in 4 KB pieces, each when the model's queue is
+empty: the model then behaves as if it waited too. Whether reads should be
+allowed to be that long is an open question
+([milestone2.md M2-Q1](planning/milestone2.md#6-open-questions)).
 
 It reads the GPU's memories directly from the Verilator model
 (`top.rootp->pf8_gpu__DOT__vram__DOT__mem`: the instance path, with `.`
@@ -774,6 +867,14 @@ the tests run, then the bugs taken out again:
 | Reversed corners not swapped in x | `rect`, `rect_random` |
 | `RECT` tests its top edge where its bottom should be | `rect`, `rect_clip`, `camera`, `rect_random` |
 | Pixels coloured through the screen palette, not the draw palette | `palette`, `rect_random` |
+| `VRAM_WRITE`'s length check allows one word too many | `vram_bad` |
+| Read-back bytes packed in the wrong place | `vram_read`, `gpu_vram_read_slow` |
+| Byte addresses step by 2 | `vram_write`, `vram_bad`, `vram_read`, `gpu_vram_read_slow` |
+| `VRAM_READ` moves on without waiting for room | `gpu_vram_read_slow`: words were lost |
+
+One bug that was tried did *not* fail any test: driving `rb_push` high
+without checking `rb_full`. That is not a bug, because the FIFO ignores a
+push while full ([6.12](#612-vram_read-bytes-into-the-read-back-fifo)).
 
 ### 7.3 Running the tests
 
@@ -799,7 +900,9 @@ busy cycles per frame: avg 40993, max 40993 (FLIP avg 24593, max 24593)
 
 Options: `-n <frames>` stops after that many `FLIP`s; `-o <prefix>` names
 the files written on a failure; `-f <file>` writes every frame the GPU
-displays, to look at with `pf8frame png` ([7.4](#74-when-a-test-fails)).
+displays, to look at with `pf8frame png` ([7.4](#74-when-a-test-fails));
+`-r <cycles>` reads a read-back word only every that many cycles. If the
+read-back FIFO ever filled, it also prints for how many cycles.
 
 ### 7.4 When a test fails
 
@@ -825,7 +928,6 @@ build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.ref.frames 0 ref.png 
 Each phase adds its part to this guide
 ([milestone2.md 3](planning/milestone2.md#3-phases)):
 
-- P3: `VRAM_WRITE` and `VRAM_READ`, and the read-back FIFO.
 - P4: sprites, text and the map: the walker's other two modes, and a
   third step per pixel that reads the sprite sheet.
 - P5: random command streams.
@@ -837,6 +939,7 @@ Each phase adds its part to this guide
 | Term | Meaning |
 |---|---|
 | Bitstream | The file that configures an FPGA's wiring |
+| Back-pressure | A full queue making whoever fills it wait, so nothing is lost |
 | Bus | A signal several bits wide, such as a 32-bit word |
 | Calyx | A language for hardware that separates the steps (groups) from their order (control); compiles to SystemVerilog |
 | calyx-py | Calyx's Python library, used to write `gpu.py` |
@@ -856,6 +959,7 @@ Each phase adds its part to this guide
 | Offset form | A number shifted up so it is never negative, letting unsigned comparisons order signed values |
 | Port | A module's input or output; or one access path into a memory |
 | Register | Storage that takes a new value only at a clock edge |
+| Read-back FIFO | The queue `VRAM_READ`'s words wait in for the CPU |
 | Rising edge | The moment the clock goes from 0 to 1 |
 | State machine | A register holding the current step, and logic choosing the next |
 | Static group | A Calyx group with a fixed length in cycles |

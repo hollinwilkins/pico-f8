@@ -10,6 +10,11 @@ module pf8_gpu (
     input  logic [31:0] cmd_data,
     output logic        cmd_full,
 
+    // VRAM_READ results, for the CPU to read.
+    input  logic        rb_pop,
+    output logic [31:0] rb_data,
+    output logic        rb_empty,
+
     // Status.
     output logic        idle,      // every command given so far is finished
     output logic [31:0] flips,     // frames finished
@@ -25,6 +30,16 @@ module pf8_gpu (
         .clk, .reset,
         .push(cmd_push), .push_data(cmd_data), .full(cmd_full),
         .pop(cmd_pop), .pop_data(cmd_word), .empty(cmd_empty));
+
+    // ---- read-back FIFO: VRAM_READ's words wait here for the CPU -------------
+    // 1 024 words: one VRAM_READ of up to 4 KB fits without the GPU waiting.
+    logic        rb_push;
+    logic        rb_full /*verilator public_flat_rd*/;  // the test bench counts cycles it is high
+    logic [31:0] rb_word;
+    pf8_fifo #(.WIDTH(32), .DEPTH_LOG2(10)) rb_fifo (
+        .clk, .reset,
+        .push(rb_push), .push_data(rb_word), .full(rb_full),
+        .pop(rb_pop), .pop_data(rb_data), .empty(rb_empty));
 
     // ---- VRAM: 64 KB, one byte per address ---------------------------------------
     logic [15:0] vram_addr;
@@ -51,6 +66,7 @@ module pf8_gpu (
     main core (
         .clk, .reset, .go(!reset), .done(),
         .cmd_valid(!cmd_empty), .cmd_data(cmd_word), .cmd_pop(cmd_pop),
+        .rb_full, .rb_push, .rb_word,
         .idle(core_idle), .flips, .errors, .disp_pal,
         .vram_addr0(vram_addr), .vram_content_en(vram_en), .vram_write_en(vram_we),
         .vram_write_data(vram_wdata), .vram_read_data(vram_rdata), .vram_done(vram_done),
