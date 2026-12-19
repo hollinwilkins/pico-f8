@@ -208,10 +208,7 @@ these decisions. It differs from this plan in these places:
 
 - **OV-Q1.** Should [architecture.md](../architecture.md) be updated now to
   match [section 6](#6-where-this-plan-differs-from-the-architecture-draft)?
-  It also has an uncommitted change from 2026-12-03 of unknown origin (not
-  the owner's) that adds a "PS software — Linux" section; its content
-  matches the owner's decision that the PS runs Linux. *From Claude,
-  tentative: yes, starting from that change.*
+  *From Claude, tentative: yes.*
 
 ## Appendix A. Research documents
 
