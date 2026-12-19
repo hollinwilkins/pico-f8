@@ -5,8 +5,10 @@ draw state, video memory and frame presentation. Nothing else. The rest of
 the SDK (program structure, input, sound, memory address map, carts) is in
 [api.md](api.md) and builds on this API.
 
-Command encodings are not fixed here; each call is listed with how it reaches
-the hardware.
+Each call is listed with how it reaches the hardware. The command words for
+the calls the first game uses are fixed in
+[Command encoding](#command-encoding-first-version-subset); the rest are fixed
+when those features are built.
 
 ## Conventions
 
@@ -137,6 +139,46 @@ resource lives; changing them is how the 0.2.x remapping features work.
 
 The defaults mirror PICO-8's layout so the SDK's PICO-8-style address map
 lines up with VRAM, but the GPU does not depend on them.
+
+## Command encoding (first-version subset)
+
+Fixed in milestone M1; the source of truth is
+[`sdk/include/pf8g_cmd.h`](../sdk/include/pf8g_cmd.h). Every command is a
+header word followed by its argument words:
+
+```
+header: [31:24] opcode  [23:16] argument word count  [15:0] flags
+point:  [15:0] x  [31:16] y   (both signed 16-bit)
+```
+
+| Opcode | Command | Flags | Arguments |
+|---|---|---|---|
+| `0x01` | `RESET` | — | — |
+| `0x02` | `CLS` | colour | — |
+| `0x03` | `CAMERA` | — | offset (point) |
+| `0x04` | `COLOR` | colour | — |
+| `0x05` | `PAL` | `[3:0]` from, `[7:4]` to, `[8]` 1 = screen palette | — |
+| `0x06` | `PAL_RESET` | — | — |
+| `0x07` | `PALT` | transparency mask, bit 15 = colour 0 | — |
+| `0x10` / `0x11` | `RECT` / `RECTFILL` | colour | corner, corner (points) |
+| `0x20` | `SPR` | `[0]` flip x, `[1]` flip y | `[7:0]` sprite, `[15:8]` width, `[23:16]` height (sprites); position (point) |
+| `0x21` | `MAP` | layer mask | first cell, size in cells, screen position (points) |
+| `0x22` | `GLYPH` | colour | character code; position (point) |
+| `0x30` | `VRAM_WRITE` | — | address, byte count, then the bytes, 4 per word, first byte in bits 7:0 |
+| `0x31` | `VRAM_READ` | — | address, byte count; the bytes come back through the read-back port, packed the same way |
+| `0x40` | `FLIP` | — | — |
+
+Rules settled while building M1 (*from Claude, tentative*):
+
+- A colour field of `0xFF` means the current colour (`PF8G_PEN`). Any other
+  colour given to a command also becomes the current colour, as in PICO-8.
+- `pf8g_print` sends one `GLYPH` per character. Character codes 0–15 hold
+  the font's header, so they are skipped; `\n` returns to the starting x and
+  moves down 6 pixels.
+- The map is 128 × 32 cells at `0x2000`. PICO-8's extra 32 rows shared with
+  the sprite sheet are not supported yet.
+- Write text in lower case: PICO-8's font draws lower-case codes as its
+  normal capitals, and upper-case codes as a smaller style.
 
 ## Open questions
 

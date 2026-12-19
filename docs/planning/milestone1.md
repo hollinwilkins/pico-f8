@@ -1,7 +1,9 @@
 # Milestone 1: the game on the desktop
 
-Status: ready to start; all open questions are answered. Everything below
-is *from Claude, tentative* unless marked otherwise.
+Status: built on branch `m1-desktop`; waiting for the owner's review. All
+eight phases are done ([section 3](#3-phases)); the macOS build is untested
+([M1-Q2](#m1-q2-macos-build)). Everything below is *from Claude, tentative*
+unless marked otherwise.
 
 Labels are explained in [overview.md](overview.md).
 
@@ -74,6 +76,17 @@ the ones that shape M1:
 ## 3. Phases
 
 In order. Each phase ends with something runnable.
+
+| Phase | Status | Where |
+|---|---|---|
+| P1 repository and tools | Done | `CMakeLists.txt`, `CMakePresets.json`, `cmake/`, `scripts/setup.sh`, `third_party/` |
+| P2 SDK and command encoding | Done | `sdk/`; encoding in [gpu-api.md](../gpu-api.md#command-encoding-first-version-subset) |
+| P3 GPU reference model | Done | `refmodel/` |
+| P4 desktop runtime | Done on Linux; macOS untested | `desktop/` |
+| P5 asset pipeline | Done | `tools/pf8asset.c`, `game/assets/` |
+| P6 the game | Done | `game/src/main.c` |
+| P7 tests and replay | Done: 3 tests | `tests/` |
+| P8 simulation smoke test | Done: 1 test | `hw/sim/` |
 
 ### 3.1 P1: repository and tools
 
@@ -283,9 +296,50 @@ Measure the game's GPU work per frame from its command trace: commands,
 pixels drawn, VRAM bytes written. This sets M2's speed target against the
 60 fps budget.
 
+**Result** (measured 2026-12-19 with `tools/pf8trace` on the recorded
+play-through, 947 frames):
+
+| Per frame | Average | Maximum |
+|---|---|---|
+| Command words | 177 | 256 |
+| Commands | 87 | 113 |
+| Pixels visited by drawing loops | 19 032 | 23 242 |
+| Pixels written | 18 054 | 22 431 |
+| VRAM bytes written (the clear) | 8 192 | 8 192 |
+
+Most commands are `PAL` (40, recolouring vehicles), `SPR` (24) and `GLYPH`
+(18). Most pixels come from the one `MAP` call (16 × 16 cells = 16 384
+pixels).
+
+*From Claude:* at an assumed 100 MHz GPU clock a 60 fps frame has about
+1.67 million cycles. Clearing (16 384 pixels) plus drawing (about 23 000
+pixels at most) at R2's measured 2–3 cycles per pixel is at most about
+120 000 cycles, roughly 7% of the frame. M2 can use simple serial loops.
+
 ## 6. Open questions
 
-None. All were answered by the owner on 2026-12-19.
+Raised while building; to settle at the M1 review.
+
+### M1-Q1: Rules settled while building
+
+Building M1 needed some rules no document had fixed. They are listed in
+[gpu-api.md](../gpu-api.md#command-encoding-first-version-subset): a colour
+given to any command becomes the current colour; character codes 0–15 are
+not drawn; the map is 128 × 32 cells; text is written in lower case to get
+capitals. Do you accept them? *From Claude, tentative: yes.*
+
+### M1-Q2: macOS build
+
+The build is set up for macOS the same way as scriblz, but Claude cannot
+reach the MacBook, so it is untested. Can you run the build steps in the
+[README](../../README.md#building) there and report what happens? *Open.*
+
+### M1-Q3: Playing the game
+
+The window was checked on a virtual display; nobody has played the game
+with a keyboard yet. linux-dev has no logged-in desktop, so play it on the
+MacBook (or log in on linux-dev) and say what to change: speed, difficulty,
+art, text. *Open.*
 
 ## Appendix A. API used by the game
 
