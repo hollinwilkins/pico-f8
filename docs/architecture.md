@@ -2,6 +2,8 @@
 
 Status: draft. This records the decisions made so far and proposes the
 designs that follow from them. Sections marked **Proposed** still need review.
+The build order, and which features the first version includes, are in the
+plan: [planning/overview.md](planning/overview.md).
 
 ## Goal
 
@@ -15,7 +17,8 @@ A hardware fantasy console with the capabilities of PICO-8 (including the
   command queue.
 - Sound is produced by a **hardware sound unit** with PICO-8's SFX/music model.
 - The ARM cores (PS) act as the **system controller**: boot, cart loading,
-  display setup and gamepad input. Later we revisit moving these into the PL.
+  display setup and input (a keyboard in the first version, gamepads later).
+  Later we revisit moving these into the PL.
 
 Non-goals: running `.p8` carts or Lua code; copying PICO-8's proprietary
 assets (boot screen, editors, runtime).
@@ -29,16 +32,21 @@ assets (boot screen, editors, runtime).
 | Numbers | `float` (hardware single precision) replaces PICO-8's 16.16 fixed point; no fixed-point type. Integers wherever they fit naturally (colours, sprite/SFX indices, flags, bitfields, sizes) |
 | CPU ↔ GPU | Direct MMIO writes into a hardware command FIFO (CPU stalls when full) |
 | Cart file | Custom `.pf8` container with assets and RISC-V machine code |
-| PS role | Boot, cart loading, display setup, gamepads (revisit later) |
+| PS role | Boot, cart loading, display setup, input: keyboard in the first version, gamepads later (revisit later) |
 | Feature level | PICO-8 including 0.2.x additions |
-| GPU language | Calyx, generated with calyx-py |
+| GPU language | Calyx, generated with calyx-py; Filament for pipelined logic, only once measurements show it is needed |
+| RISC-V core | CV32E40P (OpenHW), RV32IMF |
+| RISC-V compiler | GCC from a pinned xPack download |
+| Frame rate | 60 fps |
+| Video path | PL scanout straight into the DisplayPort live input; going through DDR memory only if every direct option fails |
+| Desktop runtime | GLFW 3.4 window drawn with WebGPU (wgpu-native), built with CMake the same way as scriblz; runs on Linux and macOS |
 | PS software | Linux, for ease of development; move work into the PL later |
 
 ## System overview
 
 ```
         ┌─────────────────── PS (ARM Cortex-A53) ───────────────────┐
-        │ boot · bitstream · cart loader · DP setup · USB gamepads  │
+        │ boot · bitstream · cart loader · DP setup · keyboard      │
         └──────┬─────────────────────────────────────────┬──────────┘
                │ AXI: program RAM, cart buffer,          │ DP live
                │ input regs, CPU reset                   │ video + audio
@@ -246,7 +254,7 @@ uses this route, and it reuses the same sample stream.
 ## PS software — Linux
 
 The PS runs Linux (Kria Ubuntu or PetaLinux) from the start, because it makes
-development much easier: USB gamepads through the standard input stack, carts
+development much easier: USB keyboards and gamepads through the standard input stack, carts
 and save data as ordinary files, networking for copying builds to the board
 and SSH, runtime loading of PL designs, and scripts for hardware tests (frame
 and audio capture).
@@ -254,26 +262,34 @@ and audio capture).
 PS-side programs:
 
 - **Console daemon:** loads the PL design, loads a cart (code into program
-  RAM, file into the cart buffer), releases the RISC-V core, forwards gamepad
-  state to the input registers, writes save data back, prints `pf8_printh`
+  RAM, file into the cart buffer), releases the RISC-V core, forwards
+  keyboard (later gamepad) state to the input registers, writes save data back, prints `pf8_printh`
   output.
 - **DP live setup:** configures the DisplayPort controller for live video and
-  audio from the PL. First try the Linux driver's live-input support; if it
-  proves unreliable, disable that driver in the device tree and configure the
-  controller from a user-space program that maps its registers, following the
-  sequence in AMD's bare-metal driver.
+  audio from the PL. Research R5 found the switch is two registers. The first
+  approach is to let Linux set up the display mode as usual, then switch
+  those registers to the live input. Next come the newer Linux driver's
+  live-input support, and configuring the controller entirely from a
+  user-space program following AMD's bare-metal driver. Sending frames
+  through DDR memory is a last resort
+  ([R5](research/r5-dp-live-video.md)).
 - **Test tools:** read back captured frames and audio for comparison with the
   C reference model.
 
-PL access from user space goes through UIO or `/dev/mem` mappings.
+PL access from user space goes through UIO (the board's kernel is already
+set up for it) or `/dev/mem` mappings. Designs are built with Vivado 2026.x
+from Tcl scripts and loaded at run time with `xmutil`
+([R4](research/r4-kv260-workflow.md)).
 
 Moving work into the PL later is a separate milestone; candidates include
 input (e.g. wired controllers read directly by the PL) and cart loading.
 
 ## RISC-V core — Proposed
 
-- **VexRiscv/VexiiRiscv, RV32IMF** with instruction/data caches or
-  tightly-coupled RAM. The F extension gives hardware single-precision float.
+- **CV32E40P** (OpenHW), configured as **RV32IMF**, with tightly-coupled
+  program RAM. The F extension gives hardware single-precision float.
+  Chosen in research R3 ([r3-riscv-core.md](research/r3-riscv-core.md)),
+  which ran C programs on it in Verilator.
 - Bare metal, no OS. Program RAM in URAM/BRAM, loaded by the PS while the core
   is held in reset.
 - Memory map (draft): program RAM at `0x0000_0000`, read-only cart buffer, GPU FIFO/status, sound
@@ -281,9 +297,13 @@ input (e.g. wired controllers read directly by the PL) and cart loading.
 
 ## C SDK — Proposed
 
-- Toolchain: `riscv32-unknown-elf-gcc -march=rv32imf -mabi=ilp32f`.
+- Toolchain: xPack `riscv-none-elf-gcc` (pinned),
+  `-march=rv32imf_zicsr -mabi=ilp32f -ffp-contract=off`.
+- Game code is also compiled for the desktop runtime, and both builds must
+  compute identical floats: both use `-ffp-contract=off`, and the SDK supplies
+  its own math functions (`pf8_sin` etc.) instead of each platform's library.
 - The runtime owns `main()`. It calls user callbacks:
-  `pf8_init()`, `pf8_update()` (30 or 60 Hz), `pf8_draw()`, and ends each
+  `pf8_init()`, `pf8_update()` (60 Hz), `pf8_draw()`, and ends each
   frame with an implicit `pf8g_flip()` plus vsync wait.
 - Three API layers, one prefix each: `pf8g_` (GPU, e.g. `pf8g_spr`),
   `pf8s_` (sound, e.g. `pf8s_sfx`), and `pf8_` for the rest of the SDK
@@ -340,28 +360,33 @@ their Lua code).
 ## Verification — Proposed
 
 - A **C reference model** of the GPU and sound unit, sharing the command
-  encoder with the SDK. It doubles as a desktop runtime for developing games
-  without hardware.
-- Calyx output simulated with Verilator; framebuffers and audio samples are
-  compared against the reference model for every test program.
+  encoder with the SDK. It runs inside the **desktop runtime**, which lets
+  games be developed without hardware on Linux and macOS: a GLFW 3.4 window
+  drawn with WebGPU (wgpu-native), built with CMake the same way as the
+  [scriblz](https://codeberg.org/scriblz/scriblz) project.
+- The desktop runtime can record a run's input (buttons per frame), every
+  GPU command word, and every frame. Runs are fully set by their input:
+  time comes from the frame count and random numbers from a recorded seed.
+- Calyx output is simulated with Verilator. The recorded commands (GPU only)
+  or inputs (whole console) are replayed, and frames and audio samples are
+  compared exactly with the reference model.
+- The same recordings are replayed on the board.
 
-## Milestones — Proposed
+## Milestones
 
-1. Toolchain and simulation setup (calyx-py, Calyx compiler, Verilator).
-2. GPU skeleton in sim: FIFO, decoder, `cls`/`pset`/`rectfill`, checked
-   against the C model.
-3. On-board A/V: Linux on the PS, scanout + DP live input showing a
-   GPU-drawn frame on HDMI, plus a test tone over HDMI audio (settles the
-   splitter and Linux live-input questions early).
-4. RISC-V core + minimal SDK + direct-write command path.
-5. Full graphics API, including 0.2.x features.
-6. Sound unit.
-7. `.pf8` format, host tools, PS cart loader, gamepads.
-8. Revisit PS responsibilities and move what we can into the PL.
+Replaced by the plan: [planning/overview.md](planning/overview.md). The
+first version builds, in order: the game on the desktop, the GPU subset in
+simulation, the whole console in simulation, video on the board, the game
+on the board, and sound. Features the game does not need (the full graphics
+API, 0.2.x features, gamepads, moving PS work into the PL) come in later
+milestones.
 
 ## Open questions
 
-- Does the STDP4320 splitter pass audio to HDMI? Test early on the board.
-- Program RAM size (URAM budget vs. typical game size).
-- Exact command encodings; to be fixed alongside the GPU and sound API docs.
-- Frame rate selection and how `pf8_update` timing is driven.
+- Does the STDP4320 splitter pass audio to HDMI? Researched in R6, before
+  the sound milestone.
+- Program RAM size (URAM budget vs. typical game size); measured in M3
+  ([R3-I3](research/r3-riscv-core.md#8-not-yet-answered)).
+- Exact command encodings; the ones the first game needs are fixed in M1
+  ([milestone1.md](planning/milestone1.md)), the rest when the features are
+  added.

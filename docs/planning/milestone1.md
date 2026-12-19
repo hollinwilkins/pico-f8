@@ -26,6 +26,7 @@ Labels are explained in [overview.md](overview.md).
   - [4.4 Recording files](#44-recording-files)
   - [4.5 The game](#45-the-game)
   - [4.6 Asset sources](#46-asset-sources)
+  - [4.7 Desktop build setup](#47-desktop-build-setup)
 - [5. Investigations](#5-investigations)
 - [6. Open questions](#6-open-questions)
 - [Appendix A. API used by the game](#appendix-a-api-used-by-the-game)
@@ -49,6 +50,13 @@ From the overview's [decisions](overview.md#4-decisions-this-plan-starts-from),
 the ones that shape M1:
 
 - *From user:* C only; 60 fps; keyboard only; no sound until M6.
+- *From user:* the game is the hedgehog road-crossing game in
+  [4.5](#45-the-game).
+- *From user:* the desktop runtime runs on both linux-dev and the owner's
+  MacBook. It uses GLFW 3 and WebGPU, set up the same way as the owner's
+  [scriblz](https://codeberg.org/scriblz/scriblz) project
+  ([4.7](#47-desktop-build-setup)).
+- *From user:* game art is drawn as PNG images ([4.6](#46-asset-sources)).
 - *From user:* exact PICO-8 matching does not matter; the behaviour choices
   R1-U1 to R1-U8 in
   [R1 section 9](../research/r1-pico8-behaviour.md#9-behaviour-the-manual-leaves-unspecified)
@@ -72,11 +80,12 @@ In order. Each phase ends with something runnable.
 - Add Calyx as a submodule under `third_party/` and a setup script that
   builds it and fetches xPack GCC (xPack is not used until M3 but is
   checked now).
-- A top-level `Makefile` builds everything and runs the tests
-  (`make`, `make test`).
-- The desktop window uses SDL3. **Needs the owner:** run
-  `sudo apt install libsdl3-dev` on linux-dev, since Claude has no sudo
-  there.
+- CMake with presets (`debug`, `release`) and the Ninja generator builds
+  everything and runs the tests (`cmake --workflow` or `ctest`), as in
+  scriblz ([4.7](#47-desktop-build-setup)).
+- **Needs the owner:** run `sudo apt install ninja-build` on linux-dev,
+  since Claude has no sudo there. On the MacBook: Xcode command-line tools,
+  CMake and Ninja (for example from Homebrew).
 
 ### 3.2 P2: SDK headers and command encoding
 
@@ -104,8 +113,13 @@ In order. Each phase ends with something runnable.
 
 ### 3.4 P4: desktop runtime
 
-- `desktop/` owns `main()`: it opens a 640×640 window (128×128 at 5×),
-  calls `pf8_init`, then `pf8_update` and `pf8_draw` 60 times a second.
+- `desktop/` owns `main()`: it opens a 640×640 GLFW window (128×128 at
+  5×), calls `pf8_init`, then `pf8_update` and `pf8_draw` 60 times a
+  second.
+- Each frame, the display buffer's colour indices are uploaded to a small
+  WebGPU texture, and a WGSL shader looks up the palette and draws it
+  scaled with no smoothing. This is the same job the scanout block does in
+  hardware (M4).
 - Keyboard mapping is PICO-8's player 0
   ([R1 Appendix B](../research/r1-pico8-behaviour.md#appendix-b-keyboard-mapping)).
 - Options to save the input log, the command trace and the frames, to
@@ -114,8 +128,9 @@ In order. Each phase ends with something runnable.
 
 ### 3.5 P5: asset pipeline
 
-- A host tool in `tools/` turns the game's asset sources
-  ([4.6](#46-asset-sources)) into sprite sheet, map and flag data.
+- A host tool in `tools/` reads the game's PNG and text asset sources
+  with libpng ([4.6](#46-asset-sources)) and turns them into sprite sheet,
+  map and flag data. It rejects any colour that is not in the palette.
 - The SDK uploads that data into VRAM at startup with ordinary
   `vram_write` commands, as the architecture draft describes for carts.
   In M1 the data is linked into the program; the `.pf8` cart file arrives
@@ -134,7 +149,7 @@ Write the game proposed in [4.5](#45-the-game) in `game/`, using only the
   compares with a checked-in expected image, including the edge cases
   R1-U1 to R1-U8.
 - A recorded play-through of the game (input log plus a hash of every
-  frame) is checked in; `make test` replays it and fails on any changed
+  frame) is checked in; the test run replays it and fails on any changed
   frame, saving a PNG of the first difference.
 
 ### 3.8 P8: simulation harness smoke test
@@ -209,8 +224,8 @@ Checked-in replay tests store a hash per frame instead of the frames.
 
 ### 4.5 The game
 
-Proposal only ([M1-Q1](#m1-q1-the-game)). A hedgehog crosses busy roads to
-get home.
+*From user:* the game as proposed below. Its name is still to be chosen.
+A hedgehog crosses busy roads to get home.
 
 - One 128×128 screen made of 8×8 tiles: a pavement at the bottom, two
   groups of road lanes split by a grass verge, and a hedge with the
@@ -226,15 +241,37 @@ get home.
 
 ### 4.6 Asset sources
 
-Proposal ([M1-Q3](#m1-q3-how-to-write-the-art)). Since Claude draws the art,
-sources are text files that read well in review:
+*From user:* art is drawn as PNG images.
 
-- **Sprites:** one hex digit per pixel (the 16 palette colours), 8 rows per
-  sprite, with a name per sprite. The tool also writes a PNG preview of the
-  sheet.
-- **Map:** a grid of characters, one per tile, with a legend mapping
-  characters to sprites.
-- **Flags:** listed next to each sprite (for example "solid", "road").
+- **Sprites:** one 128×128 PNG sprite sheet, using only the 16 palette
+  colours ([R1 Appendix A](../research/r1-pico8-behaviour.md#appendix-a-palette)),
+  in the layout PICO-8 uses (sprite `n` at column `n % 16`, row `n / 16`).
+- **Map:** *from Claude, tentative:* a text grid, one character per tile,
+  with a legend mapping characters to sprite numbers. Alternatively a PNG
+  with one pixel per tile ([M1-Q2](#m1-q2-map-format)).
+- **Flags:** a short text file listing each sprite's flags (for example
+  "solid", "road").
+- Who draws the PNGs is open ([M1-Q1](#m1-q1-who-draws-the-art)).
+
+### 4.7 Desktop build setup
+
+*From user:* set up the same way as
+[scriblz](https://codeberg.org/scriblz/scriblz) (read at commit `6a7d775`):
+
+| Part | How scriblz does it | In pico-f8 |
+|---|---|---|
+| Build | CMake ≥ 3.27, `CMakePresets.json` with `debug` and `release` presets, Ninja generator, a `build-<preset>` folder each | Same |
+| WebGPU | wgpu-native **v29.0.1.1** prebuilt static library, downloaded by `FetchContent` for the platform (`linux-x86_64`, `macos-aarch64`, …); release or debug build | Same, version pinned |
+| GLFW | **3.4** from its git repository by `FetchContent`, built from source, examples, tests and docs off; `GLFW_INCLUDE_NONE` | Same |
+| Window surface | `hw_gutil.h` (the owner's single-header library, Zlib licence) creates a WebGPU surface from the GLFW window | Copy `hw_gutil.h` into `third_party/`, pinned to scriblz `6a7d775` |
+| PNG | libpng **v1.6.58** by `FetchContent`, static | Same, for the asset tool and frame PNGs |
+| macOS | Compiles the file that creates the surface as Objective-C and defines `GLFW_EXPOSE_NATIVE_COCOA`; links Metal and QuartzCore | Same |
+| Linux | No native-window define is set in scriblz, so surface creation has no Linux case there | Define `GLFW_EXPOSE_NATIVE_X11` and `GLFW_EXPOSE_NATIVE_WAYLAND` so both Linux window systems work |
+| Browser | Extra presets build with Emscripten and Dawn | Not in M1 ([M1-Q3](#m1-q3-browser-build)) |
+
+*From Claude, tentative:* because the desktop runtime is CMake-based, the
+whole project uses CMake, including the Calyx and Verilator steps
+([P8](#38-p8-simulation-harness-smoke-test)).
 
 ## 5. Investigations
 
@@ -246,23 +283,24 @@ pixels drawn, VRAM bytes written. This sets M2's speed target against the
 
 ## 6. Open questions
 
-### M1-Q1: The game
+### M1-Q1: Who draws the art?
 
-Is the hedgehog road-crossing game in [4.5](#45-the-game) what you want, or
-would you like a different theme, name or rule? *From Claude, tentative:
-the proposal as written; the name can wait.*
+You chose PNG images. Do you want to draw them yourself, or should Claude
+produce them? Claude cannot use a paint program, so it would write the
+PNGs from a script, which can still be edited in any paint program
+afterwards. *Open.*
 
-### M1-Q2: Where you play the desktop build
+### M1-Q2: Map format
 
-Where should the desktop build run: linux-dev's own screen, your MacBook
-(SDL3 builds there too), or both? This decides whether M1 tests on macOS.
-*Open.*
+A text grid ([4.6](#46-asset-sources)) or a PNG with one pixel per tile?
+*From Claude, tentative: text grid, because PNG colours cannot name 256
+sprites.*
 
-### M1-Q3: How to write the art
+### M1-Q3: Browser build
 
-Text sources written by Claude ([4.6](#46-asset-sources)), or PNG images
-drawn in a paint program? *From Claude, tentative: text, because every
-change shows up in code review.*
+scriblz can also build for the web browser (Emscripten and Dawn). Should
+pico-f8's desktop runtime do the same, now or later? *From Claude,
+tentative: later, as its own milestone.*
 
 ## Appendix A. API used by the game
 

@@ -29,8 +29,7 @@ check-in before each one starts.
   - [5.1 The reference model is the source of truth](#51-the-reference-model-is-the-source-of-truth)
   - [5.2 Repository layout](#52-repository-layout)
   - [5.3 Pinned tools](#53-pinned-tools)
-- [6. Where this plan differs from the architecture draft](#6-where-this-plan-differs-from-the-architecture-draft)
-- [7. Open questions](#7-open-questions)
+- [6. Open questions](#6-open-questions)
 - [Appendix A. Research documents](#appendix-a-research-documents)
 
 ## 1. What the first version is
@@ -140,6 +139,9 @@ All *from user* unless marked; the research documents
 | Float matching | Both builds use `-ffp-contract=off`; the SDK has its own math functions | [R3](../research/r3-riscv-core.md) |
 | Vivado | 2026.x with the free yearly licence | [R4](../research/r4-kv260-workflow.md) |
 | Generated files | Bitstreams and overlays are build outputs, not committed | [R4](../research/r4-kv260-workflow.md) |
+| Desktop runtime | Runs on Linux and macOS; GLFW 3 and WebGPU, built with CMake the same way as [scriblz](https://codeberg.org/scriblz/scriblz) | [M1](milestone1.md#47-desktop-build-setup) |
+| Game and art | The hedgehog road-crossing game; art drawn as PNG images | [M1](milestone1.md#45-the-game) |
+| Architecture draft | Updated to match this plan | [architecture.md](../architecture.md) |
 | Video path | Direct PL → DisplayPort live input; try R5's Option B first; going through memory only after the direct options are really exhausted | [R5](../research/r5-dp-live-video.md) |
 
 ## 5. Design shared by all milestones
@@ -191,24 +193,16 @@ them.
 | Verilator | 5.032 | Ubuntu package (installed) |
 | RISC-V GCC | xPack 15.2.0 | downloaded by a setup script |
 | CV32E40P | commit `b353438` | submodule (M3) |
+| wgpu-native | v29.0.1.1 | prebuilt, downloaded by CMake |
+| GLFW | 3.4 | built from source by CMake |
+| libpng | v1.6.58 | built from source by CMake |
+| `hw_gutil.h` | scriblz `6a7d775` | copied into `third_party/` |
+| Ninja | Ubuntu package | installed by the owner |
 | Vivado | 2026.x | installed by the owner with their AMD account (M4) |
 
-## 6. Where this plan differs from the architecture draft
+## 6. Open questions
 
-[architecture.md](../architecture.md) was written before the research and
-these decisions. It differs from this plan in these places:
-
-- RISC-V core: VexRiscv → CV32E40P.
-- PS input: USB gamepads → keyboard for the first version.
-- Frame rate: "30 or 60" → 60.
-- Its *Milestones* section is replaced by [section 3](#3-milestones).
-- Video: the plan now records that going through memory is a last resort.
-
-## 7. Open questions
-
-- **OV-Q1.** Should [architecture.md](../architecture.md) be updated now to
-  match [section 6](#6-where-this-plan-differs-from-the-architecture-draft)?
-  *From Claude, tentative: yes.*
+None at this level. Each milestone document has its own.
 
 ## Appendix A. Research documents
 
