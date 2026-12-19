@@ -36,8 +36,7 @@ static void raw(uint32_t op, uint32_t count, uint32_t flags, const uint32_t *arg
     for (uint32_t i = 0; i < count; i++) pf8_port_gpu_write(args ? args[i] : 0x12345678u * (i + 1));
 }
 
-// A VRAM_READ without the SDK, whose pf8g_vram_read would need a buffer
-// as big as the read.
+// A VRAM_READ without the SDK, which would split a read that is too long.
 static void raw_read(uint32_t addr, uint32_t len)
 {
     const uint32_t a[2] = {addr, len};
@@ -275,7 +274,7 @@ static void t_vram_bad(void)
 // largest the read-back FIFO holds, and reads between drawing.
 static void t_vram_read(void)
 {
-    static uint8_t sink[4096];
+    static uint8_t sink[8192];
     make_pattern();
     pf8g_vram_write(0x4000, pattern, 4096);
     pf8g_vram_write(0xFFF0, pattern + 100, 16);
@@ -284,9 +283,12 @@ static void t_vram_read(void)
         pf8g_vram_read(sink, 0x4100 + len * 10 + 1, len);
     }
     pf8g_vram_read(sink, 0xFFFA, 12);       // wraps round to address 0
-    pf8g_vram_read(sink, 0x4000, 4096);     // 1 024 words: fills the read-back FIFO
-    raw_read(0x3000, 20000);                // more than it holds: the GPU must wait for room
-    raw_read(0xF000, 70000);                // more than all of VRAM: wraps round
+    pf8g_vram_read(sink, 0x4000, 4096);     // 1 024 words: the most one read may ask for
+    pf8g_vram_read(sink, 0xF800, 4096);     // ...back to back: with a slow reader, the GPU waits
+    pf8g_vram_read(sink, 0x3000, 4096 + 9); // the SDK splits a longer read in two
+    raw_read(0x3000, 4097);                 // too long: an error, nothing sent (M2-Q1)
+    raw_read(0x3000, 0xFFFFFFFFu);
+    pf8g_vram_read(sink, 0x4003, 5);        // still in step afterwards
     pf8g_cls(5);
     pf8g_rectfill(10, 10, 50, 50);
     pf8g_vram_read(sink, PF8G_SCREEN_BASE + 64 * 10, 64);  // what was just drawn

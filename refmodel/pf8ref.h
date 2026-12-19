@@ -11,7 +11,7 @@
 
 #include "pf8g_cmd.h"
 
-#define PF8REF_READBACK_WORDS 1024
+#define PF8REF_READBACK_WORDS (PF8G_VRAM_READ_MAX / 4)
 
 typedef struct pf8ref {
     uint8_t vram[PF8G_VRAM_SIZE];

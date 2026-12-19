@@ -614,13 +614,18 @@ def build():
         pushed.write_en = ~this.rb_full @ cb.HI
         vr_push.done = pushed.done
 
-    vram_read = [mem_start,
-                 cb.while_with(cb.CellAndGroup(bytes_left, bytes_left_cond), [
-                     vr_word_start,
-                     cb.while_with(cb.CellAndGroup(word_more, word_more_cond),
-                                   cb.static_seq(m.get_group("vr_ask"), m.get_group("vr_take"))),
-                     vr_push,
-                 ])]
+    # At most VRAM_READ_MAX (4 096) bytes, what the read-back FIFO holds; a
+    # longer read is an error and sends nothing (M2-Q1).
+    read_ok = op2("le", 32, "read_ok", args[1].out, cb.const(32, CONST["VRAM_READ_MAX"]))
+    vram_read = cb.if_(read_ok, [
+        mem_start,
+        cb.while_with(cb.CellAndGroup(bytes_left, bytes_left_cond), [
+            vr_word_start,
+            cb.while_with(cb.CellAndGroup(word_more, word_more_cond),
+                          cb.static_seq(m.get_group("vr_ask"), m.get_group("vr_take"))),
+            vr_push,
+        ]),
+    ], count_error)
 
     # ---- the command loop -------------------------------------------------------------
     # Choose the command: an if / else-if chain on the is_op wires. Opcodes

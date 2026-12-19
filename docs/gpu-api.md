@@ -167,7 +167,7 @@ point:  [15:0] x  [31:16] y   (both signed 16-bit)
 | `0x21` | `MAP` | layer mask | first cell, size in cells, screen position (points) |
 | `0x22` | `GLYPH` | — | character code; position (point) |
 | `0x30` | `VRAM_WRITE` | — | address, byte count, then the bytes, 4 per word, first byte in bits 7:0 |
-| `0x31` | `VRAM_READ` | — | address, byte count; the bytes come back through the read-back port, packed the same way |
+| `0x31` | `VRAM_READ` | — | address, byte count (at most 4 096: more is an error); the bytes come back through the read-back port, packed the same way |
 | `0x40` | `FLIP` | — | — |
 
 Rules settled at the M1 review (*from user*):
@@ -187,6 +187,12 @@ Rules settled at the M1 review (*from user*):
   for pico-f8 at 97–122. Lower-case letters are 3 pixels high, and the tails
   of g, j, p, q and y use the line's sixth row. This differs from PICO-8,
   which draws lower-case codes as capitals.
+
+Settled during M2 (*from user*, [M2-Q1](planning/milestone2.md#6-open-questions)):
+
+- One `VRAM_READ` reads at most 4 096 bytes (`PF8G_VRAM_READ_MAX`), what the
+  read-back port holds. A longer one is a malformed command: it counts an
+  error and sends nothing. `pf8g_vram_read` splits longer reads itself.
 
 ## Open questions
 

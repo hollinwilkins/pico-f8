@@ -121,12 +121,20 @@ void pf8g_vram_write(int dst, const void *src, int len)
 void pf8g_vram_read(void *dst, int src, int len)
 {
     uint8_t *bytes = (uint8_t *)dst;
-    send(PF8G_CMD_HEADER(PF8G_OP_VRAM_READ, 2, 0));
-    send((uint32_t)src);
-    send((uint32_t)len);
-    for (int i = 0; i < len; i += 4) {
-        uint32_t w = pf8_port_gpu_read();
-        for (int b = 0; b < 4 && i + b < len; b++) bytes[i + b] = (uint8_t)(w >> (8 * b));
+    // One command reads at most PF8G_VRAM_READ_MAX bytes: longer reads go
+    // in pieces, each read back before the next is sent.
+    while (len > 0) {
+        int n = len < (int)PF8G_VRAM_READ_MAX ? len : (int)PF8G_VRAM_READ_MAX;
+        send(PF8G_CMD_HEADER(PF8G_OP_VRAM_READ, 2, 0));
+        send((uint32_t)src);
+        send((uint32_t)n);
+        for (int i = 0; i < n; i += 4) {
+            uint32_t w = pf8_port_gpu_read();
+            for (int b = 0; b < 4 && i + b < n; b++) bytes[i + b] = (uint8_t)(w >> (8 * b));
+        }
+        src += n;
+        bytes += n;
+        len -= n;
     }
 }
 

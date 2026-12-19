@@ -25,6 +25,10 @@
 
 #define PF8G_CMD_MAX_ARGS 255u   // the count field is 8 bits
 
+// The most bytes one VRAM_READ may ask for: what the read-back port holds
+// (1 024 words). A longer read is a malformed command.
+#define PF8G_VRAM_READ_MAX 4096u
+
 enum pf8g_opcode {
     // Draw state
     PF8G_OP_RESET = 0x01,      // no args. Default draw state and base addresses
@@ -49,8 +53,9 @@ enum pf8g_opcode {
     // Video memory
     PF8G_OP_VRAM_WRITE = 0x30, // arg0: address, arg1: byte count, then the bytes,
                                // packed 4 per word, first byte in bits 7:0
-    PF8G_OP_VRAM_READ = 0x31,  // arg0: address, arg1: byte count. The bytes come back
-                               // through the read-back port, packed the same way
+    PF8G_OP_VRAM_READ = 0x31,  // arg0: address, arg1: byte count, at most
+                               // PF8G_VRAM_READ_MAX. The bytes come back through the
+                               // read-back port, packed the same way
 
     // Frames
     PF8G_OP_FLIP = 0x40,       // no args. Copies the screen to the display buffer

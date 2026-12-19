@@ -739,6 +739,11 @@ length say which bytes, and the GPU packs them four to a word, the same
 way round as `VRAM_WRITE`, into the read-back FIFO. The SDK uses it for
 `mget`, reading one byte of the map.
 
+One read may ask for at most 4 096 bytes, which is exactly what the
+read-back FIFO holds. The core checks this first (`read_ok`); a longer read
+is a malformed command, so it adds one to `errors` and sends nothing. (The
+SDK's `pf8g_vram_read` splits longer reads into pieces.)
+
 It shares `mem_addr`, `mem_left`, `data` and `bk` with `VRAM_WRITE`. For
 each word:
 
@@ -821,7 +826,7 @@ The traces so far:
 | `rect_random` | 8 frames of rectangles, camera and palette changes from a fixed pseudo-random sequence |
 | `vram_write` | Uploads of every length 0–9 at even and odd addresses; wrapping at 64 KB; address bits above 16; the largest single command; an upload the SDK splits |
 | `vram_bad` | Lengths that don't fit their data words are errors and write nothing; extra data words are skipped |
-| `vram_read` | Read-backs of every length 0–9 at even and odd addresses; wrapping; 4 KB, 20 KB and 70 KB reads; the SDK's `mget` |
+| `vram_read` | Read-backs of every length 0–9 at even and odd addresses; wrapping; two 4 KB reads back to back; a read the SDK splits; reads over 4 KB are errors; the SDK's `mget` |
 | `vram_read` with `-r 40` (test `gpu_vram_read_slow`) | The same, with the bench reading only every 40 cycles, so the read-back FIFO fills and the GPU must wait |
 
 ### 7.2 The lockstep test bench
@@ -844,13 +849,12 @@ The traces so far:
 
 **The one place the bench helps the reference model.** The model runs a
 command all at once, the moment its last word arrives, and its read-back
-queue holds 1 024 words; a longer `VRAM_READ` would overflow it, which the
-model counts as an error. The GPU instead waits for the CPU
-([6.12](#612-vram_read-bytes-into-the-read-back-fifo)). So the bench hands
-the model a long read in 4 KB pieces, each when the model's queue is
-empty: the model then behaves as if it waited too. Whether reads should be
-allowed to be that long is an open question
-([milestone2.md M2-Q1](planning/milestone2.md#6-open-questions)).
+queue holds 1 024 words. One `VRAM_READ` fits, but two back to back would
+overflow it, which the model counts as an error, while the GPU waits for
+the CPU instead ([6.12](#612-vram_read-bytes-into-the-read-back-fifo)). So
+the bench passes words to the model through a queue of its own, in order,
+and holds back a `VRAM_READ` (and everything after it) until the model's
+read-back queue is empty: the model then waits just as the GPU does.
 
 It reads the GPU's memories directly from the Verilator model
 (`top.rootp->pf8_gpu__DOT__vram__DOT__mem`: the instance path, with `.`
@@ -871,6 +875,7 @@ the tests run, then the bugs taken out again:
 | Read-back bytes packed in the wrong place | `vram_read`, `gpu_vram_read_slow` |
 | Byte addresses step by 2 | `vram_write`, `vram_bad`, `vram_read`, `gpu_vram_read_slow` |
 | `VRAM_READ` moves on without waiting for room | `gpu_vram_read_slow`: words were lost |
+| `VRAM_READ` allows 4 097 bytes | `vram_read`, `gpu_vram_read_slow` |
 
 One bug that was tried did *not* fail any test: driving `rb_push` high
 without checking `rb_full`. That is not a bug, because the FIFO ignores a

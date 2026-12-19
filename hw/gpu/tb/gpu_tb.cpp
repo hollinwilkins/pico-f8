@@ -15,9 +15,9 @@
 //
 // What is compared, once the GPU reports idle (every word sent is finished):
 // all of VRAM, the display buffer, the display palette, the error count and
-// the flip count. That happens after each FLIP and VRAM_READ, and at the end
-// of the trace. Read-back words are compared one by one as the bench reads
-// them, the way the CPU will.
+// the flip count. That happens after each FLIP and at the end of the trace.
+// Read-back words are compared one by one as the bench reads them, the way
+// the CPU will.
 //
 // It also reports how many clock cycles the GPU was busy per frame, the
 // number the frame budget in docs/planning/milestone2.md is checked against.
@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -49,21 +50,28 @@ struct Bench {
     long rb_full_cycles = 0;  // cycles the read-back FIFO was full: a VRAM_READ waits then
     std::string rb_error;
 
-    // A VRAM_READ still to be given to the reference model ("pending").
-    // The model runs a command all at once and keeps at most 1 024 read-back
-    // words, dropping the rest; the GPU instead waits for room. So the bench
-    // gives the model a long read 4 KB at a time, each piece when the model's
-    // queue is empty, which makes the model wait the way the GPU does.
-    uint32_t pending_addr = 0, pending_len = 0;
+    // Words on their way to the reference model, in order. The model runs a
+    // command the moment its last word arrives, and its read-back queue
+    // drops words once full; the GPU instead waits for room. So a VRAM_READ
+    // (and everything after it) waits here until the model's queue is
+    // empty, which makes the model wait the way the GPU does. One read is at
+    // most 1 024 words (PF8G_VRAM_READ_MAX), so it then always fits.
+    std::deque<uint32_t> ref_queue;
+    unsigned ref_args_left = 0;  // argument words of the command being given to the model
 
-    void ref_read_piece()
+    void feed_ref()
     {
-        uint32_t n = pending_len < 4 * PF8REF_READBACK_WORDS ? pending_len : 4 * PF8REF_READBACK_WORDS;
-        pf8ref_write(ref, PF8G_CMD_HEADER(PF8G_OP_VRAM_READ, 2, 0));
-        pf8ref_write(ref, pending_addr);
-        pf8ref_write(ref, n);
-        pending_addr += n;
-        pending_len -= n;
+        while (!ref_queue.empty()) {
+            uint32_t w = ref_queue.front();
+            if (ref_args_left == 0) {  // w is a header
+                if (PF8G_CMD_OP(w) == PF8G_OP_VRAM_READ && ref->rb_count) return;
+                ref_args_left = PF8G_CMD_COUNT(w);
+            } else {
+                ref_args_left--;
+            }
+            pf8ref_write(ref, w);
+            ref_queue.pop_front();
+        }
     }
 
     void tick()
@@ -75,7 +83,7 @@ struct Bench {
         if (!top.reset && !top.rb_empty && cycles % rb_every == 0) {
             uint32_t want;
             char msg[96];
-            if (ref->rb_count == 0 && pending_len) ref_read_piece();
+            feed_ref();
             if (!pf8ref_read(ref, &want)) {
                 std::snprintf(msg, sizeof msg, "read-back word %ld: hw 0x%08x, ref has none",
                               rb_words, (unsigned)top.rb_data);
@@ -129,6 +137,7 @@ struct Bench {
             if (n == kIdleTimeout) return false;
             tick();
         }
+        feed_ref();
         return true;
     }
 
@@ -178,9 +187,14 @@ bool compare(Bench &b, const pf8ref &ref, const char *when, const char *out_pref
         std::fprintf(stderr, "%s: %s\n", when, b.rb_error.c_str());
         bad++;
     }
-    if (ref.rb_count || b.pending_len) {
+    if (!b.ref_queue.empty()) {
+        std::fprintf(stderr, "%s: %zu words never reached the reference model: a VRAM_READ is waiting for "
+                     "the model's read-back queue to empty\n", when, b.ref_queue.size());
+        bad++;
+    }
+    if (ref.rb_count) {
         std::fprintf(stderr, "%s: the reference model has %u read-back words the GPU never sent\n",
-                     when, ref.rb_count + (b.pending_len + 3) / 4);
+                     when, ref.rb_count);
         bad++;
     }
     if (bad > 8) std::fprintf(stderr, "%s: %d differences in all\n", when, bad);
@@ -194,14 +208,6 @@ bool compare(Bench &b, const pf8ref &ref, const char *when, const char *out_pref
         write_file((p + ".ref.frames").c_str(), want, sizeof want);
     }
     return bad == 0;
-}
-
-// A VRAM_READ of length 0 still counts as a command run in the model.
-void ref_zero_read(pf8ref &ref, uint32_t addr)
-{
-    pf8ref_write(&ref, PF8G_CMD_HEADER(PF8G_OP_VRAM_READ, 2, 0));
-    pf8ref_write(&ref, addr);
-    pf8ref_write(&ref, 0);
 }
 
 std::vector<uint32_t> load_trace(const char *path)
@@ -279,29 +285,12 @@ int main(int argc, char **argv)
             return 1;
         }
         long flip_start = b.busy;
-        bool vram_read = PF8G_CMD_OP(header) == PF8G_OP_VRAM_READ && PF8G_CMD_COUNT(header) == 2;
         for (size_t k = 0; k < len; k++) {
             b.push(words[i + k]);
-            if (!vram_read) pf8ref_write(&ref, words[i + k]);  // see Bench::pending_len
+            b.ref_queue.push_back(words[i + k]);  // see Bench::ref_queue
         }
-        if (vram_read) {
-            b.pending_addr = words[i + 1];
-            b.pending_len = words[i + 2];
-            if (!b.pending_len) ref_zero_read(ref, b.pending_addr);
-        }
+        b.feed_ref();
         i += len;
-
-        // Finish each VRAM_READ before the next command, so the model reads
-        // VRAM as it was when the GPU read it (see Bench::pending_len).
-        if (vram_read) {
-            if (!b.wait_idle()) {
-                std::fprintf(stderr, "frame %ld: GPU stuck in VRAM_READ\n", frames);
-                return 1;
-            }
-            char when[64];
-            std::snprintf(when, sizeof when, "frame %ld, VRAM_READ", frames);
-            if (!compare(b, ref, when, out_prefix)) return 1;
-        }
         if (!flip) continue;
 
         if (!b.wait_idle()) {

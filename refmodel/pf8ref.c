@@ -180,6 +180,10 @@ static void cmd_vram_write(pf8ref *g, const uint32_t *args, unsigned count)
 
 static void cmd_vram_read(pf8ref *g, uint32_t addr, uint32_t len)
 {
+    if (len > PF8G_VRAM_READ_MAX) {
+        g->errors++;
+        return;
+    }
     for (uint32_t i = 0; i < len; i += 4) {
         uint32_t w = 0;
         for (uint32_t b = 0; b < 4 && i + b < len; b++)

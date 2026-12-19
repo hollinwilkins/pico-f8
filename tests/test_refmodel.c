@@ -231,6 +231,17 @@ static void test_vram(void)
     uint32_t a = 0, b = 0, c = 0;
     CHECK(pf8ref_read(&g, &a) && pf8ref_read(&g, &b) && !pf8ref_read(&g, &c));
     CHECK(a == 0x05040302u && b == 0x0706u);
+
+    // The longest read allowed fills the read-back port; one byte more is
+    // an error that sends nothing.
+    w(PF8G_CMD_HEADER(PF8G_OP_VRAM_READ, 2, 0));
+    w(0);
+    w(PF8G_VRAM_READ_MAX + 1);
+    CHECK(g.errors == 1 && !pf8ref_read(&g, &a));
+    w(PF8G_CMD_HEADER(PF8G_OP_VRAM_READ, 2, 0));
+    w(0);
+    w(PF8G_VRAM_READ_MAX);
+    CHECK(g.errors == 1 && g.rb_count == PF8REF_READBACK_WORDS);
 }
 
 static void test_errors(void)

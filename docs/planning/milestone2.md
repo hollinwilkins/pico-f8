@@ -1,6 +1,6 @@
 # Milestone 2: the GPU subset in simulation
 
-Status: designed and reviewed; P1–P3 done, P4 next; one open question ([M2-Q1](#6-open-questions)). Research doc
+Status: designed and reviewed; P1–P3 done, P4 in progress; P7 waits for Vivado 2025.2. Research doc
 [R6](../research/r6-gpu-building-blocks.md) came first (*from user*); this
 design follows from it. M2-I4 waits for Vivado. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -75,6 +75,11 @@ Done when:
   Calyx and Filament have no block with a second port on another clock,
   which the FIFO and display buffer need
   ([Appendix A](#appendix-a-memory-blocks-calyx-and-filament-provide)).
+- *From user*, during P3 (M2-Q1): one `VRAM_READ` reads at most 4 096
+  bytes; a longer one is an error
+  ([gpu-api.md](../gpu-api.md#command-encoding-first-version-subset)).
+- *From user*, at P7: Vivado 2026.2 will not run on Linux with the free
+  licence tier, so the FPGA build uses Vivado 2025.2 instead.
 - *From research* ([R6](../research/r6-gpu-building-blocks.md)): the FIFO
   connection works; choosing a command costs about 2 cycles with tests on
   wires; drawing costs 3–5 cycles per pixel; a game frame needs about 10%
@@ -88,7 +93,7 @@ In order. Each phase ends with tests that pass against the reference model.
 |---|---|---|
 | P1 harness, command reader, `CLS`, `FLIP` | Done: 4 traces match | `hw/gpu/` |
 | P2 draw state and rectangles | Done: 9 traces match | `hw/gpu/` |
-| P3 `VRAM_WRITE` and `VRAM_READ` | Done: 13 tests match | `hw/gpu/` |
+| P3 `VRAM_WRITE` and `VRAM_READ` | Done: 13 tests match; read limit (M2-Q1) added | `hw/gpu/` |
 | P4 sprites, text and the map | Not started | |
 | P5 random and malformed commands | Not started | |
 | P6 the whole game | Not started | |
@@ -308,14 +313,18 @@ take it from, or put it in, a FIFO. Neither matters to the frame budget:
 the game uploads its font, sprites and map once at start-up, and reads VRAM
 only one map byte at a time (`mget`, 34 cycles).
 
-One difference from the reference model, by design: when the read-back FIFO
-is full, the GPU waits for the CPU to read it, where the model drops the
-data and counts an error. The model runs a whole `VRAM_READ` the moment its
-last word arrives, so a read of more than 4 KB (1 024 words) always
-overflows it. The test bench therefore gives the model a long read in 4 KB
-pieces, each when the model's queue is empty, which makes the model wait as
-the GPU does ([4.7](#47-testing-against-the-reference-model)). How long a
-read may be is [M2-Q1](#6-open-questions).
+One `VRAM_READ` reads at most 4 096 bytes (`PF8G_VRAM_READ_MAX`), what the
+read-back FIFO holds; a longer one is an error and sends nothing, in the
+GPU and the reference model alike (*from user*, answer to M2-Q1 in P3; the
+SDK splits longer reads). Before that, the length was any 32-bit number:
+a read of 4 GB would have kept the GPU busy for nearly 4 minutes.
+
+One difference from the reference model remains, by design: when the
+read-back FIFO is full, the GPU waits for the CPU to read it, where the
+model drops the data and counts an error. Two reads back to back can fill
+it. The test bench gives the model a `VRAM_READ` only when the model's own
+queue is empty, which makes the model wait as the GPU does
+([4.7](#47-testing-against-the-reference-model)).
 
 ### 4.6 Number sizes
 
@@ -396,23 +405,8 @@ still be rerun as written.
 
 ## 6. Open questions
 
-**M2-Q1. Should `VRAM_READ`'s length be limited?** (*open*, found in P3)
-
-The length is a 32-bit number. Now the GPU sends every word asked for,
-waiting whenever the read-back FIFO is full, and addresses wrap at 64 KB. A
-read of 4 GB would keep the GPU busy for nearly 4 minutes while the CPU
-reads; nothing else would be drawn. The reference model instead keeps the
-first 1 024 words and counts an error.
-
-| Option | GPU | Reference model |
-|---|---|---|
-| A. Leave it (now) | Sends everything; the CPU must read it all | Unchanged; the test bench feeds it 4 KB at a time |
-| B. Limit to 4 KB, the read-back FIFO's size (*Claude recommends*) | A longer read is an error, like a bad argument count: nothing sent | The same check, so the two agree exactly; the bench's 4 KB pieces go |
-| C. Limit to 64 KB, all of VRAM | Longer is an error; up to 64 KB still waits for room | Needs the waiting behaviour too |
-
-B matches what the SDK needs (`mget` reads 1 byte; a game can read more in
-several calls) and makes the hardware and model agree without a special
-case in the test bench.
+None open. (M2-Q1, the limit on `VRAM_READ`'s length, was answered in P3:
+4 096 bytes; see [4.5](#45-commands-with-loops-of-their-own).)
 
 ## Appendix A. Memory blocks Calyx and Filament provide
 
