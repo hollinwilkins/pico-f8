@@ -6,13 +6,23 @@
 #   scripts/kv260-power.sh off
 #   scripts/kv260-power.sh cycle [seconds]   # hard reset: off, wait (default 5s), on
 #
-# Override the plug address with KV260_PLUG=<ip-or-host>.
-# If the plug has a password, set KV260_PLUG_PASS (user is always "admin").
+# The plug's address comes from ~/.config/pico-f8/kv260-power.env
+# (a KV260_PLUG=<ip-or-host> line, plus KV260_PLUG_PASS=<password> if the plug
+# has one; the user is always "admin"). The file is kept out of the repo.
+# Override the file with KV260_POWER_ENV=<path>, or either value by setting it
+# in the environment.
 set -euo pipefail
 
-PLUG="${KV260_PLUG:-192.168.0.116}"
+ENV_FILE="${KV260_POWER_ENV:-$HOME/.config/pico-f8/kv260-power.env}"
+get() { [[ -r "$ENV_FILE" ]] && grep -m1 "^$1=" "$ENV_FILE" | cut -d= -f2- || true; }
+PLUG="${KV260_PLUG:-$(get KV260_PLUG)}"
+PASS="${KV260_PLUG_PASS:-$(get KV260_PLUG_PASS)}"
+if [[ -z "$PLUG" ]]; then
+  echo "no plug address: put KV260_PLUG=<ip-or-host> in $ENV_FILE" >&2
+  exit 1
+fi
 AUTH=()
-[[ -n "${KV260_PLUG_PASS:-}" ]] && AUTH=(--digest -u "admin:${KV260_PLUG_PASS}")
+[[ -n "$PASS" ]] && AUTH=(--digest -u "admin:${PASS}")
 
 rpc() { curl -fsS -m 5 "${AUTH[@]}" "http://${PLUG}/rpc/$1"; }
 
