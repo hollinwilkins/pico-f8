@@ -1,8 +1,8 @@
 # Milestone 2: the GPU subset in simulation
 
-Status: designed and reviewed; P1–P6 done; P7 (FPGA build) next. Research doc
+Status: designed and reviewed; P1–P7 done; waiting for the owner's check-in. Research doc
 [R6](../research/r6-gpu-building-blocks.md) came first (*from user*); this
-design follows from it. M2-I4 waits for Vivado. Everything below is *from
+design follows from it. M2-I4 was answered in P7. Everything below is *from
 Claude, tentative* unless marked otherwise.
 
 Labels are explained in [overview.md](overview.md).
@@ -100,7 +100,7 @@ In order. Each phase ends with tests that pass against the reference model.
 | P4 sprites, text and the map | Done: 17 traces match; 9 mutations caught | `hw/gpu/`, `cmake/check_calyx_sv.py` |
 | P5 random and malformed commands | Done: 100 random seeds match (4 every build, 96 labelled `long`); the 4 alone catch all 16 mutations tried | `hw/gpu/tests/traces.c`, `refmodel/pf8ref.c` |
 | P6 the whole game | Done: all 948 frames match the model and M1's frame hashes; busiest frame 13.6% of the budget | `hw/gpu/CMakeLists.txt`, `hw/gpu/tests/game_full.cmake` |
-| P7 FPGA build check | Not started; Vivado 2026.2 installed | |
+| P7 FPGA build check | Done: meets 100 MHz (about 141 MHz); 3 141 LUTs, 890 flip-flops, 18 block RAMs | `hw/gpu/fpga/` |
 
 ### 3.1 P1: harness, command reader, CLS and FLIP
 
@@ -238,6 +238,33 @@ any other phase.
   does it meet the clock, and how much of the FPGA does it use
   ([M2-I4](#5-investigations))?
 - Check that our FIFO and RAM blocks become the FPGA's block RAM.
+
+*Result* (*measured* in P7 with Vivado 2026.2, `hw/gpu/fpga/build.sh`,
+out of context, about 2 minutes):
+
+| | Used | Of the chip |
+|---|---|---|
+| Worst setup slack at 10 ns | +2.917 ns: about 141 MHz possible | |
+| LUTs | 3 141 (2 181 logic, 960 as memory) | 2.7% |
+| Flip-flops | 890 | 0.4% |
+| Block RAM tiles | 18 (VRAM 16, display buffer 2) | 12.5% |
+| DSPs, UltraRAM | 0 | |
+
+- **The RAM blocks become block RAM; the FIFOs don't.** `pf8_fifo` shows
+  its oldest word without a clock edge (first-word fall-through), which
+  block RAM can't do, so both FIFOs became LUTRAM: 960 LUTs, under 1% of
+  the chip, and two block RAMs saved. *From Claude, tentative:* keep it;
+  a block-RAM FIFO would need a one-cycle read and a word held in a
+  register, which this budget doesn't need.
+- **The display buffer needs `dont_touch` until M4.** Nothing reads it
+  before scanout exists, so synthesis deleted it (16 block RAMs, not 18).
+  The attribute on its instance in `pf8_gpu.sv` keeps it.
+- **The worst path is the pixel write:** VRAM's output, through the
+  half-byte merge, back into VRAM's input in one cycle (6.5 ns, half of it
+  in the cascaded block RAMs). If a later design needs a faster clock,
+  that is the step to split.
+- The estimate in 2.1 of the guide (about 20 block RAMs, a few thousand
+  LUTs) held.
 
 ## 4. Design
 
@@ -478,7 +505,7 @@ still be rerun as written.
 | M2-I1 | Connect a SystemVerilog FIFO to Calyx | Done: works, 4–6 cycles per word ([R6 5](../research/r6-gpu-building-blocks.md#5-reading-commands-from-the-fifo-m2-i1)) |
 | M2-I2 | Cost of choosing commands and drawing pixels | Done: about 2 cycles to choose; 3–5 per pixel ([R6 6–7](../research/r6-gpu-building-blocks.md#6-choosing-between-commands-m2-i2)) |
 | M2-I3 | Calyx, Verilator and simulation speed | Done: falls with design size; the whole play-through takes minutes ([R6 8](../research/r6-gpu-building-blocks.md#8-tool-and-simulation-speed-m2-i3)) |
-| M2-I4 | Build for the FPGA: clock speed and size ([R2-I1](../research/r2-calyx-filament.md#9-not-yet-answered), [R2-I2](../research/r2-calyx-filament.md#9-not-yet-answered)) | Waiting for Vivado; [P7](#37-p7-fpga-build-check) |
+| M2-I4 | Build for the FPGA: clock speed and size ([R2-I1](../research/r2-calyx-filament.md#9-not-yet-answered), [R2-I2](../research/r2-calyx-filament.md#9-not-yet-answered)) | Done in [P7](#37-p7-fpga-build-check): meets 100 MHz with 2.9 ns to spare (about 141 MHz); 2.7% of LUTs, 12.5% of block RAM |
 | R6-I1 | Measure `FLIP`'s copy | Done in [P1](#31-p1-harness-command-reader-cls-and-flip): 24 593 cycles, 0.25 ms at 100 MHz; overlapping the read and write would save a third, not needed for the budget |
 
 ## 6. Open questions

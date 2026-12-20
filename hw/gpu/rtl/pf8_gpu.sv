@@ -52,9 +52,12 @@ module pf8_gpu (
 
     // ---- display buffer: the last finished frame, 8 KB ----------------------------
     // One port for now; scanout gets a second port on the video clock in M4.
+    // Until then nothing reads it, and Vivado would delete it as unused:
+    // dont_touch keeps it, so the FPGA build check counts its block RAM.
     logic [12:0] disp_addr;
     logic        disp_en, disp_we, disp_done;
     logic [7:0]  disp_wdata, disp_rdata;
+    (* dont_touch = "true" *)
     pf8_ram #(.WIDTH(8), .ADDR_BITS(13)) display (
         .clk, .reset,
         .addr0(disp_addr), .content_en(disp_en), .write_en(disp_we),

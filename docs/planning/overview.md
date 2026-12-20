@@ -1,6 +1,6 @@
 # pico-f8 plan: overview of the first version
 
-Status: M1 is done and reviewed. M2 is designed and in progress.
+Status: M1 is done and reviewed. M2 is built (all seven phases done) and waiting for its check-in.
 M3–M6 are outlines only and will be designed at the check-in before each
 one starts.
 
@@ -198,7 +198,7 @@ them.
 | libpng | v1.6.58 | built from source by CMake |
 | `hw_gutil.h` | scriblz `6a7d775` | copied into `third_party/` |
 | Ninja | Ubuntu package | installed by the owner |
-| Vivado | 2026.x | installed during M2 with the owner's AMD account (*from user*) |
+| Vivado | 2026.2 | installed during M2 with the owner's AMD account; free BASIC licence tier (*from user*) |
 
 ## 6. Open questions
 

@@ -1,10 +1,9 @@
 # The pico-f8 GPU hardware: a guide for newcomers
 
-Status: covers the whole simulated GPU of milestone 2: the command reader,
-`RESET`, `CLS` and `FLIP` (P1); the draw state and rectangles (P2); reading
-and writing VRAM (P3); sprites, text and the map (P4); random and malformed
-commands (P5); the game, frame by frame (P6). The FPGA build (P7) adds the
-last section. The design and
+Status: covers all of milestone 2: the command reader, `RESET`, `CLS` and
+`FLIP` (P1); the draw state and rectangles (P2); reading and writing VRAM
+(P3); sprites, text and the map (P4); random and malformed commands (P5);
+the game, frame by frame (P6); and the build for the FPGA (P7). The design and
 its reasons are in [milestone2.md](planning/milestone2.md); this guide
 explains how the hardware works, for a reader who has written software but
 never hardware.
@@ -50,7 +49,10 @@ Contents
   - [7.2 The lockstep test bench](#72-the-lockstep-test-bench)
   - [7.3 Running the tests](#73-running-the-tests)
   - [7.4 When a test fails](#74-when-a-test-fails)
-- [8. Still to come](#8-still-to-come)
+- [8. On the FPGA](#8-on-the-fpga)
+  - [8.1 What Vivado does](#81-what-vivado-does)
+  - [8.2 How big it is](#82-how-big-it-is)
+  - [8.3 How fast it can run](#83-how-fast-it-can-run)
 - [Appendix A. Glossary](#appendix-a-glossary)
 - [Appendix B. Files](#appendix-b-files)
 
@@ -88,10 +90,9 @@ The parts that matter to us, all on the KV260's chip:
 | Block RAM | A 4.5 KB memory with one or two ports | 144 (≈ 650 KB) |
 | UltraRAM | A larger 36 KB memory | 64 (≈ 2.3 MB) |
 
-Our GPU's memories need about 20 block RAMs (64 KB of VRAM, the 8 KB
-display buffer, the 2 KB command FIFO); its logic should need a few
-thousand LUTs and flip-flops (*estimate*; the FPGA build in P7 measures
-it). The rest is left for the CPU and video output in later milestones.
+Our GPU uses 18 block RAMs (16 for the 64 KB of VRAM, 2 for the 8 KB
+display buffer), about 3 100 LUTs and 900 flip-flops (*measured* in P7,
+[section 8](#8-on-the-fpga)). The rest is left for the CPU and video output in later milestones.
 
 ### 2.2 Wires and registers
 
@@ -126,8 +127,8 @@ changes in the middle of cycles, but its output `q` only changes at a red
 edge, and only where `write_en` was high just before the edge.
 
 Logic between registers must settle within one cycle. The longest chain of
-logic in a design sets how fast its clock can go; P7 checks that ours can
-run at 100 MHz ([milestone2.md 3.7](planning/milestone2.md#37-p7-fpga-build-check)).
+logic in a design sets how fast its clock can go. Ours could run at about
+141 MHz, so 100 MHz is safe ([8.3](#83-how-fast-it-can-run)).
 
 ### 2.4 Simulation and the real chip
 
@@ -1192,18 +1193,97 @@ build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.hw.frames 0 hw.png 4
 build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.ref.frames 0 ref.png 4
 ```
 
-## 8. Still to come
+## 8. On the FPGA
 
-Each phase adds its part to this guide
-([milestone2.md 3](planning/milestone2.md#3-phases)):
+Everything so far ran in simulation. P7 builds the same SystemVerilog for
+the KV260's chip with Vivado, to answer two questions before any board
+work: does the GPU fit, and can it run at 100 MHz? Nothing is loaded onto
+the board yet; that is milestone 4.
 
-- P7: the FPGA build: how big the GPU is, and how fast it can run.
+### 8.1 What Vivado does
+
+[`hw/gpu/fpga/build.sh`](../hw/gpu/fpga/build.sh) runs Vivado in batch
+mode on [`build.tcl`](../hw/gpu/fpga/build.tcl), which takes four steps:
+
+1. **Synthesis** (`synth_design`) turns the SystemVerilog into the chip's
+   parts: LUTs, flip-flops and block RAMs. It also deletes logic whose
+   result nothing uses.
+2. **Optimisation** (`opt_design`) simplifies that netlist.
+3. **Placement** (`place_design`) picks a spot on the chip for each part.
+4. **Routing** (`route_design`) connects them through the chip's wiring.
+
+It builds the GPU *out of context*: alone, as a block that will later sit
+inside a bigger design. Its ports become loose wires, not chip pins, and
+Vivado warns that it can't time them exactly (the `HD.PARTPIN_LOCS`
+warnings in `vivado.log`). One constraint gives the clock: 10 ns, 100 MHz.
+The whole run takes about 2 minutes.
+
+```sh
+cmake --build --preset debug     # makes build-debug/hw/gpu/gpu_core.sv
+hw/gpu/fpga/build.sh             # reports in build-fpga/gpu/
+```
+
+```
+PF8: worst setup slack 2.917 ns at 10 ns (100 MHz)
+| CLB LUTs                   | 3141 | ... | 117120 |  2.68 |
+| CLB Registers              |  890 | ... | 234240 |  0.38 |
+| Block RAM Tile             |   18 | ... |    144 | 12.50 |
+```
+
+### 8.2 How big it is
+
+| Part | Used | Of the chip | Where |
+|---|---|---|---|
+| LUTs as logic | 2 181 | 1.9% | the core 1 890; the FIFOs' pointers and flags the rest |
+| LUTs as memory | 960 | 1.7% of those that can be | the two FIFOs |
+| Flip-flops | 890 | 0.4% | the core's registers, 804 |
+| Block RAM tiles | 18 | 12.5% | VRAM 16, display buffer 2 |
+| DSP blocks, UltraRAM | 0 | | |
+
+The core's largest parts are not its adders but its control: the state
+machines Calyx builds from `seq`, `while` and `if` (`fsm`, `fsm0`: about
+500 LUTs), and the multiplexers in front of registers written by many
+groups (`hdr`, `a0`: about 500).
+
+**The FIFOs are not in block RAM.** A block RAM answers one cycle after it
+is asked ([4.3](#43-the-ram)). Our FIFO shows its oldest word *without* a
+clock edge (first-word fall-through, `assign pop_data = mem[rd]`), so
+Vivado builds it from LUTs used as small memories, *LUTRAM* (also called
+distributed RAM), which can be read at once. That costs 960 LUTs, under 1%
+of the chip, and saves two block RAMs. A FIFO with a one-cycle read and a
+word held ready in a register would fit block RAM; it isn't needed.
+
+**The display buffer was deleted at first.** The GPU writes it, but nothing
+reads it until scanout is added in M4, so synthesis removed it as unused:
+the first build had 16 block RAMs, not 18. The attribute
+`(* dont_touch = "true" *)` on its instance in
+[`pf8_gpu.sv`](../hw/gpu/rtl/pf8_gpu.sv) tells Vivado to keep it.
+Verilator ignores the attribute.
+
+### 8.3 How fast it can run
+
+After routing, Vivado knows how long every path from one register (or RAM
+output) to the next takes. *Slack* is how much time a path has to spare
+within the clock period: positive means it makes it. The worst path has
+2.917 ns to spare out of 10, so it takes about 7.1 ns, and the GPU could
+run at about 1000 / 7.1 ≈ 141 MHz.
+
+That path is the pixel write ([6.10](#610-the-walker-drawing-rectangles)),
+in `pix_write`: VRAM's `read_data` (the old screen byte) goes through the
+logic that replaces one half, and back into VRAM's `write_data`, all in
+one cycle. Half of its 6.5 ns is the block RAMs themselves: 64 KB is 16 of
+them, and Vivado chains their outputs together, so the byte passes
+through up to 7 of them on its way out.
+
+At 100 MHz the game's busiest frame uses 13.6% of the frame time
+([6.15](#615-where-the-cycles-go)); at 141 MHz it would be less still.
 
 ## Appendix A. Glossary
 
 | Term | Meaning |
 |---|---|
 | Bitstream | The file that configures an FPGA's wiring |
+| Distributed RAM, LUTRAM | Small memories built from LUTs; read without waiting for a clock edge |
 | Back-pressure | A full queue making whoever fills it wait, so nothing is lost |
 | Bus | A signal several bits wide, such as a 32-bit word |
 | Calyx | A language for hardware that separates the steps (groups) from their order (control); compiles to SystemVerilog |
@@ -1219,18 +1299,23 @@ Each phase adds its part to this guide
 | FPGA | Field-programmable gate array: a chip whose wiring is loaded from a file |
 | Glyph | One character of the font: 8 rows of 8 bits in VRAM |
 | Group | A Calyx step: assignments that take effect while it runs, and a `done` |
+| Fmax | The fastest clock a design can run at: the period minus the worst slack, inverted |
 | Instantiate | Place a copy of a module in a design and connect its ports |
 | Job | A walker's task: a rectangle on the screen and a mode |
 | Map | 128 × 32 cells in VRAM, each a sprite number; `MAP` draws a block of them |
 | Multiplexer | Hardware that picks one of several values; in Calyx, a `std_mux` cell, or guarded assignments to one input inside a group |
+| Out of context | Built alone, as a block for a larger design: its ports are not chip pins |
 | Offset form | A number shifted up so it is never negative, letting unsigned comparisons order signed values |
 | Port | A module's input or output; or one access path into a memory |
 | Sprite sheet | The 128 × 128-pixel picture at VRAM `0x0000` that sprites are cut from: 256 of 8 × 8 |
 | Register | Storage that takes a new value only at a clock edge |
 | Read-back FIFO | The queue `VRAM_READ`'s words wait in for the CPU |
+| Place and route | Choosing where each part sits on the chip, then wiring them |
 | Rising edge | The moment the clock goes from 0 to 1 |
+| Slack | Time a path has to spare in one clock period; negative means it is too slow |
 | State machine | A register holding the current step, and logic choosing the next |
 | Static group | A Calyx group with a fixed length in cycles |
+| Synthesis | Turning SystemVerilog into the chip's parts: LUTs, flip-flops, block RAMs |
 | Test bench | The program that drives a design's inputs and checks its outputs in simulation |
 | Trace | A file of GPU command words |
 | Verilator | Turns SystemVerilog into a fast C++ simulation |
@@ -1249,6 +1334,7 @@ Each phase adds its part to this guide
 | [`hw/gpu/tb/gpu_tb.cpp`](../hw/gpu/tb/gpu_tb.cpp) | The lockstep test bench ([7.2](#72-the-lockstep-test-bench)) |
 | [`hw/gpu/tests/traces.c`](../hw/gpu/tests/traces.c) | Writes the test traces ([7.1](#71-traces)) |
 | [`hw/gpu/CMakeLists.txt`](../hw/gpu/CMakeLists.txt) | Build steps and tests |
+| [`hw/gpu/fpga/build.sh`](../hw/gpu/fpga/build.sh), [`build.tcl`](../hw/gpu/fpga/build.tcl) | The Vivado build check ([section 8](#8-on-the-fpga)) |
 | [`hw/gpu/tests/game_full.cmake`](../hw/gpu/tests/game_full.cmake) | The whole game on the GPU, then its frames against M1's hashes ([7.1](#the-game)) |
 | [`cmake/Calyx.cmake`](../cmake/Calyx.cmake) | The Calyx and Verilator build functions ([5.5](#55-calyx-py-and-the-build-steps)) |
 | [`cmake/check_calyx_sv.py`](../cmake/check_calyx_sv.py) | Fails the build if Calyx's output reads a wire nothing drives ([6.11](#611-sprites-and-text-the-walkers-other-modes)) |
