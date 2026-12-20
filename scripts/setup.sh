@@ -13,7 +13,7 @@ TOOLS="$ROOT/.tools"
 XPACK_VERSION=15.2.0-1
 
 echo "== submodules"
-git -C "$ROOT" submodule update --init third_party/calyx
+git -C "$ROOT" submodule update --init third_party/calyx third_party/cv32e40p
 
 echo "== Calyx compiler (cargo build, takes a few minutes the first time)"
 (cd "$ROOT/third_party/calyx" && cargo build --release --bin calyx)

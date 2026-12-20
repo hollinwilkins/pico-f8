@@ -36,13 +36,17 @@ function(calyx_to_sv out py)
 endfunction()
 
 # verilate_tb(<name> TOP <module> SOURCES <.sv and .cpp files...>
-#             [PREFIX <class>] [INCLUDES dirs...] [LIBS targets...])
+#             [PREFIX <class>] [INCLUDES dirs...] [LIBS targets...]
+#             [ARGS verilator-args...] [DEPENDS files...])
 # Builds a Verilator test bench program called <name>; its path is left in
 # ${<name>_EXE}. Verilator runs at build time because the SystemVerilog is
 # itself generated at build time. PREFIX names the generated C++ class
 # (default V<top>). LIBS are CMake library targets (C) linked into the program.
+# ARGS go to Verilator as they are (for example -f <file list> or -G<param>);
+# DEPENDS are more files that should trigger a rebuild, such as a file list's
+# contents.
 function(verilate_tb name)
-    cmake_parse_arguments(ARG "" "TOP;PREFIX" "SOURCES;INCLUDES;LIBS" ${ARGN})
+    cmake_parse_arguments(ARG "" "TOP;PREFIX" "SOURCES;INCLUDES;LIBS;ARGS;DEPENDS" ${ARGN})
     if (NOT ARG_PREFIX)
         set(ARG_PREFIX "V${ARG_TOP}")
     endif()
@@ -62,8 +66,8 @@ function(verilate_tb name)
                 -Wno-WIDTH -Wno-UNUSEDSIGNAL -Wno-PINMISSING
                 --top-module ${ARG_TOP} --prefix ${ARG_PREFIX} --Mdir "${dir}" -o "${name}"
                 -CFLAGS "${cflags}"
-                ${ARG_SOURCES} ${libs}
-        DEPENDS ${ARG_SOURCES} ${ARG_LIBS}
+                ${ARG_ARGS} ${ARG_SOURCES} ${libs}
+        DEPENDS ${ARG_SOURCES} ${ARG_LIBS} ${ARG_DEPENDS}
         COMMENT "Verilator: ${name}")
     add_custom_target(${name} ALL DEPENDS "${exe}")
     set(${name}_EXE "${exe}" PARENT_SCOPE)

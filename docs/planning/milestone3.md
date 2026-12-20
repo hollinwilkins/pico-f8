@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed and reviewed; P1 in progress. The check-in
+Status: designed and reviewed; P1 done, waiting for the owner's check-in. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -99,7 +99,7 @@ written, and a check-in.
 
 | Phase | Status | Where |
 |---|---|---|
-| P1 the CPU, its RAM and the loader | Not started | `hw/console/` |
+| P1 the CPU, its RAM and the loader | Done: 4 tests pass; 10 hardware mutations caught | `hw/console/`, `sdk/console/`, `cmake/RiscV.cmake` |
 | P2 the GPU and frame timing | Not started | `hw/console/` |
 | P3 the SDK on RISC-V and the game | Not started | `sdk/console/`, `cmake/` |
 | P4 `.pf8` carts | Not started | `sdk/`, `tools/`, `hw/console/` |
@@ -121,6 +121,14 @@ written, and a check-in.
   stores of every size and alignment, the R7 divide/square root test, and
   the registers ([4.9](#49-testing)).
 - Guide: the CPU, the bus, memory and reset.
+
+Done. Beyond the plan: the cart buffer's RAM is already in place (P4 adds
+the cart itself), and the start-up code has an exception handler that ends
+a program with `EXIT = 0xE000_0000 + mcause`, tested by `console_trap`. The
+bench takes the expected exit code and bad-access count (`-x`, `-b`).
+Tests: `console_ram`, `console_fpu`, `console_regs`, `console_trap`; ten
+bugs put in by hand were all caught, two only after an address-line check
+was added ([guide, 9.3](../console-hardware.md#93-breaking-it-on-purpose)).
 
 ### 3.2 P2: the GPU and frame timing
 
