@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="1000" height="560" fill="#fff"/>
+<text x="20" y="28" font-weight="bold">pf8_console.sv: one 100 MHz clock</text>
+
+<rect x="10" y="40" width="760" height="500" rx="8" fill="none" stroke="#888" stroke-dasharray="6 4"/>
+
+<!-- core -->
+<rect x="40" y="200" width="170" height="110" rx="6" fill="#d6e6ff" stroke="#2b5fb3" stroke-width="1.5"/>
+<text x="125" y="232" text-anchor="middle" font-weight="bold">CV32E40P</text>
+<text x="125" y="252" text-anchor="middle" font-size="12">RV32IMF</text>
+<text x="125" y="270" text-anchor="middle" font-size="12">3 distributed</text>
+<text x="125" y="286" text-anchor="middle" font-size="12">FPU stages</text>
+
+<!-- ports -->
+<line x1="210" y1="225" x2="296" y2="225" stroke="#333" marker-end="url(#a)"/>
+<text x="253" y="217" text-anchor="middle" font-size="12">instructions</text>
+<line x1="210" y1="285" x2="296" y2="285" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="253" y="277" text-anchor="middle" font-size="12">data</text>
+
+<!-- bus -->
+<rect x="300" y="190" width="120" height="130" rx="6" fill="#fff" stroke="#333"/>
+<text x="360" y="222" text-anchor="middle" font-weight="bold">pf8_bus</text>
+<text x="360" y="244" text-anchor="middle" font-size="12">decodes the</text>
+<text x="360" y="260" text-anchor="middle" font-size="12">address; OBI</text>
+<text x="360" y="276" text-anchor="middle" font-size="12">req / gnt / rvalid</text>
+
+<!-- program RAM -->
+<rect x="500" y="60" width="240" height="90" rx="6" fill="#fff" stroke="#333"/>
+<text x="620" y="86" text-anchor="middle" font-weight="bold">Program RAM</text>
+<text x="620" y="106" text-anchor="middle" font-size="12">0x0000_0000, 128 KB, two ports</text>
+<text x="620" y="124" text-anchor="middle" font-size="12">A: instructions · B: data</text>
+<text x="620" y="140" text-anchor="middle" font-size="12" fill="#666">UltraRAM on the FPGA</text>
+
+<!-- cart -->
+<rect x="500" y="190" width="240" height="80" rx="6" fill="#fff" stroke="#333"/>
+<text x="620" y="216" text-anchor="middle" font-weight="bold">Cart buffer</text>
+<text x="620" y="236" text-anchor="middle" font-size="12">0x2000_0000, 128 KB, read-only</text>
+<text x="620" y="254" text-anchor="middle" font-size="12">the whole .pf8 file</text>
+
+<!-- mmio -->
+<rect x="500" y="310" width="240" height="110" rx="6" fill="#fff" stroke="#333"/>
+<text x="620" y="336" text-anchor="middle" font-weight="bold">pf8_mmio</text>
+<text x="620" y="356" text-anchor="middle" font-size="12">0x1000_0000</text>
+<text x="620" y="374" text-anchor="middle" font-size="12">GPU words, read-back, buttons,</text>
+<text x="620" y="392" text-anchor="middle" font-size="12">frame timer, seed, cycles,</text>
+<text x="620" y="410" text-anchor="middle" font-size="12">debug text, exit</text>
+
+<path d="M420,215 L460,215 L460,105 L496,105" fill="none" stroke="#333" marker-end="url(#a)"/>
+<line x1="420" y1="245" x2="496" y2="230" stroke="#333" marker-end="url(#a)"/>
+<path d="M420,290 L460,290 L460,365 L496,365" fill="none" stroke="#333" marker-end="url(#a)"/>
+
+<!-- GPU -->
+<rect x="500" y="450" width="240" height="70" rx="6" fill="#e3f1df" stroke="#2e7d32"/>
+<text x="620" y="478" text-anchor="middle" font-weight="bold">pf8_gpu (from M2)</text>
+<text x="620" y="498" text-anchor="middle" font-size="12">command FIFO in, read-back out</text>
+<line x1="600" y1="420" x2="600" y2="446" stroke="#333" marker-end="url(#a)"/>
+<line x1="640" y1="446" x2="640" y2="424" stroke="#333" marker-end="url(#a)"/>
+
+<!-- outside: bench / PS -->
+<rect x="800" y="60" width="180" height="160" rx="6" fill="#f7f7f7" stroke="#333"/>
+<text x="890" y="86" text-anchor="middle" font-weight="bold">Loader</text>
+<text x="890" y="106" text-anchor="middle" font-size="12">the test bench now,</text>
+<text x="890" y="122" text-anchor="middle" font-size="12">the PS on the board</text>
+<text x="890" y="146" text-anchor="middle" font-size="12">checks the cart,</text>
+<text x="890" y="162" text-anchor="middle" font-size="12">writes both RAMs</text>
+<text x="890" y="178" text-anchor="middle" font-size="12">and the seed while</text>
+<text x="890" y="194" text-anchor="middle" font-size="12">the core is in reset</text>
+<line x1="796" y1="105" x2="744" y2="105" stroke="#333" marker-end="url(#a)"/>
+<line x1="796" y1="200" x2="744" y2="220" stroke="#333" marker-end="url(#a)"/>
+
+<rect x="800" y="320" width="180" height="90" rx="6" fill="#f7f7f7" stroke="#333"/>
+<text x="890" y="346" text-anchor="middle" font-weight="bold">Outside inputs</text>
+<text x="890" y="366" text-anchor="middle" font-size="12">buttons: the input log</text>
+<text x="890" y="384" text-anchor="middle" font-size="12">now, the keyboard</text>
+<text x="890" y="400" text-anchor="middle" font-size="12">on the board (M5)</text>
+<line x1="796" y1="365" x2="744" y2="365" stroke="#333" marker-end="url(#a)"/>
+
+<rect x="800" y="450" width="180" height="70" rx="6" fill="#f7f7f7" stroke="#333"/>
+<text x="890" y="478" text-anchor="middle" font-weight="bold">Frames out</text>
+<text x="890" y="498" text-anchor="middle" font-size="12">display buffer at FLIP</text>
+<line x1="740" y1="485" x2="796" y2="485" stroke="#333" marker-end="url(#a)"/>
+</svg>

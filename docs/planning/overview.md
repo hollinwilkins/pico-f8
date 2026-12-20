@@ -1,8 +1,8 @@
 # pico-f8 plan: overview of the first version
 
-Status: M1 is done and reviewed. M2 is built (all seven phases done) and waiting for its check-in.
-M3–M6 are outlines only and will be designed at the check-in before each
-one starts.
+Status: M1 and M2 are done and reviewed. M3 is designed (research R7
+first) and waiting for the owner's review. M4–M6 are outlines only and
+will be designed at the check-in before each one starts.
 
 **Provenance and status labels used in this plan**
 
@@ -93,7 +93,7 @@ RISC-V side of the SDK. The game is compiled for RISC-V, packed into a
 `.pf8` cart file, and run in simulation with recorded keyboard input.
 
 Done when: the simulated console produces the same frames as the desktop
-run of the same input. Outline: [milestone3.md](milestone3.md).
+run of the same input. Designed: [milestone3.md](milestone3.md).
 
 ### 3.4 M4: video on the board
 
@@ -176,7 +176,7 @@ them.
 | `game/` | The road-crossing game: code and assets | M1 |
 | `hw/gpu/` | GPU: calyx-py sources and SystemVerilog | M2 |
 | `hw/sim/` | Verilator test benches | M1 (smoke test) |
-| `hw/cpu/` | CPU subsystem around CV32E40P | M3 |
+| `hw/console/` | The console around the GPU: CV32E40P, RAMs, bus, registers | M3 |
 | `hw/board/` | Vivado Tcl scripts, overlays | M4 |
 | `ps/` | Programs that run on the board's Linux | M4 |
 | `third_party/` | Submodules: Calyx, Filament, CV32E40P | M1 / M3 |
