@@ -1,8 +1,9 @@
 # Milestone 4: video on the board
 
-Status: outline only, not designed yet. It will be designed at the check-in
-after M3. Everything below is *from Claude, tentative* unless marked
-otherwise.
+Status: designed, waiting for the owner's check-in before building.
+Research [R8](../research/r8-video-on-the-board.md) came first; this
+design follows from it. Everything below is *from Claude, tentative*
+unless marked otherwise.
 
 Labels are explained in [overview.md](overview.md).
 
@@ -10,9 +11,22 @@ Labels are explained in [overview.md](overview.md).
 
 - [1. Goal](#1-goal)
 - [2. Decisions this milestone starts from](#2-decisions-this-milestone-starts-from)
-- [3. Phases (outline)](#3-phases-outline)
-- [4. What we know so far](#4-what-we-know-so-far)
-- [5. Investigations carried in](#5-investigations-carried-in)
+- [3. Phases](#3-phases)
+  - [3.1 P1: scanout in simulation](#31-p1-scanout-in-simulation)
+  - [3.2 P2: the board design](#32-p2-the-board-design)
+  - [3.3 P3: game frames on HDMI](#33-p3-game-frames-on-hdmi)
+  - [3.4 P4: the whole game at 60 fps](#34-p4-the-whole-game-at-60-fps)
+- [4. Design](#4-design)
+  - [4.1 What the board design is made of](#41-what-the-board-design-is-made-of)
+  - [4.2 Clocks and resets](#42-clocks-and-resets)
+  - [4.3 Scanout](#43-scanout)
+  - [4.4 The display buffer between two clocks](#44-the-display-buffer-between-two-clocks)
+  - [4.5 Registers](#45-registers)
+  - [4.6 The PS programs](#46-the-ps-programs)
+  - [4.7 Checking frames through the KVM](#47-checking-frames-through-the-kvm)
+  - [4.8 Testing in simulation](#48-testing-in-simulation)
+  - [4.9 Files and build](#49-files-and-build)
+- [5. Investigations](#5-investigations)
 - [6. Open questions](#6-open-questions)
 
 ## 1. Goal
@@ -21,55 +35,367 @@ Labels are explained in [overview.md](overview.md).
 pixels into the PS DisplayPort controller's live input, first as a test
 pattern, then as GPU frames.
 
-Done when: a GPU-drawn game frame, produced from a recorded command trace,
-shows on HDMI and is checked through the KVM.
+R8 already sent a test pattern this way
+([R8, 8](../research/r8-video-on-the-board.md#8-switching-to-live-video-r5-i2)),
+so M4 goes straight to GPU frames.
+
+Done when:
+
+1. *From user:* a GPU-drawn game frame, produced from a recorded command
+   trace, shows on HDMI and is checked through the KVM. Here "checked"
+   means every one of its 128×128 pixels matches the C reference model's
+   frame ([4.7](#47-checking-frames-through-the-kvm)).
+2. The scanout block is tested in simulation first: its video timing, and
+   whole frames compared with the reference model
+   ([4.8](#48-testing-in-simulation)).
+3. The whole game trace (948 frames) plays on the board at 60 fps with no
+   late frames.
+4. The video hardware is explained in a new guide,
+   `docs/video-hardware.md`, written like
+   [`console-hardware.md`](../console-hardware.md).
 
 ![A PS trace player drives the GPU in the PL over AXI; scanout sends live video to the DisplayPort controller and on to HDMI](img/m4-video-board.svg)
 
 ## 2. Decisions this milestone starts from
 
-- *From user:* Vivado 2026.x with its free yearly licence; generated
-  bitstreams and overlays are not committed
-  ([R4](../research/r4-kv260-workflow.md)).
+- *From user:* Vivado 2026.x; generated bitstreams and overlays are not
+  committed ([R4](../research/r4-kv260-workflow.md)).
 - *From user:* video goes straight from the PL into the DisplayPort live
-  input. Try R5's Option B first, and work hard on the direct options
-  before considering the memory route
-  ([R5](../research/r5-dp-live-video.md)).
-- *From architecture draft:* 1280×720 at 60 Hz, each pixel scaled 5×, centred
-  with black borders.
+  input; R5's Option B first ([R5](../research/r5-dp-live-video.md)).
+- *From architecture draft:* 1280×720 at 60 Hz, each pixel scaled 5×,
+  centred with black borders.
+- *From user:* the GPU is only a GPU. Scanout, the board's registers and
+  the trace player are separate parts around it.
+- *From research* ([R8](../research/r8-video-on-the-board.md)):
+  - Option B works: Linux trains the link at 720p (kernel argument
+    `video=DP-1:1280x720@60`), then ten register writes switch the
+    controller to the PL's video.
+  - The PL makes the 74.25 MHz pixel clock with an MMCM from the 100 MHz
+    PL clock, and all the timing; the controller goes by data-enable.
+  - The driver sets the clock and timing source back whenever it
+    re-enables the display, so something must watch and switch again.
+  - The PS's port to the PL is 128 bits wide on this board; a SmartConnect
+    converts it to our 32-bit registers.
+  - Vivado's estimate of the PL clock (96.97 MHz) differs from the
+    board's real 100 MHz, so the build times it at 10 ns itself.
+- *Measured in M2 and M3:* the GPU alone meets 100 MHz with 2.9 ns to
+  spare; the game's busiest frame keeps it busy for 10.9% of a 60 fps
+  frame ([milestone 3, P5](milestone3.md#35-p5-the-whole-game)).
 
-## 3. Phases (outline)
+## 3. Phases
 
-1. **Needs the owner:** install Vivado and its licence on linux-dev.
-2. Smallest board design from a Tcl script: one register reachable from
-   Linux through UIO.
-3. Scanout block in SystemVerilog with a test pattern, checked in
-   simulation, then on the board through the live input (Option B).
-4. GPU on the board, driven by a PS program replaying a command trace.
-5. Record clock speeds and FPGA use.
+In order. Each phase ends with its tests passing, a section of the guide
+written, and a check-in.
 
-## 4. What we know so far
+| Phase | Status | Where |
+|---|---|---|
+| P1 scanout in simulation | Not started | `hw/video/` |
+| P2 the board design | Not started | `hw/board/`, `ps/` |
+| P3 game frames on HDMI | Not started | `ps/`, `scripts/` |
+| P4 the whole game at 60 fps | Not started | `ps/`, `docs/` |
 
-- *From research:* the board's Linux can load our designs at run time with
-  `xmutil`, and UIO is ready
-  ([R4 section 5](../research/r4-kv260-workflow.md#5-loading-on-the-kv260)).
-- *From research:* the live-input register addresses and values are
-  confirmed on our board; whether the Linux driver leaves them alone is not
-  ([R5 section 4](../research/r5-dp-live-video.md#4-the-controllers-live-input)).
-- *From research:* a hung board is recovered with the smart plug
-  ([R4 section 7](../research/r4-kv260-workflow.md#7-recovering-from-mistakes)).
+### 3.1 P1: scanout in simulation
 
-## 5. Investigations carried in
+- `pf8_scanout.sv`: 720p timing, the 5× picture, palette and colours
+  ([4.3](#43-scanout)).
+- The display buffer with a second port on the pixel clock, and its swap
+  at vertical blank, depending on M4-Q1
+  ([4.4](#44-the-display-buffer-between-two-clocks)).
+- A Verilator bench with two clocks that runs the GPU and scanout
+  together, captures the video and checks it
+  ([4.8](#48-testing-in-simulation)).
+- Guide: video timing, scanout, crossing between clocks.
 
-- [R4-I1](../research/r4-kv260-workflow.md#r4-i1-install-vivado),
-  [R4-I2](../research/r4-kv260-workflow.md#r4-i2-minimal-tcl-build),
-  [R4-I3](../research/r4-kv260-workflow.md#r4-i3-confirm-pl-addresses).
-- [R5-I1 to R5-I4](../research/r5-dp-live-video.md#7-not-yet-answered):
-  live-input signals and trying Options B, then A and C.
-- [R2-I1, R2-I2](../research/r2-calyx-filament.md#9-not-yet-answered) and
-  [R3-I2](../research/r3-riscv-core.md#8-not-yet-answered): clock speeds and
-  FPGA size.
+### 3.2 P2: the board design
+
+- `hw/board/`: a Tcl build like R8's with the GPU, scanout, the MMCM and
+  the board's registers ([4.1](#41-what-the-board-design-is-made-of),
+  [4.5](#45-registers)); the overlay; a build script that prints timing
+  and size.
+- `ps/`: the first C program for the board, `pf8-video`, which replaces
+  R8's `pf8-live`: switch to live video, watch, and switch back
+  ([4.6](#46-the-ps-programs)). Cross-compiled on `linux-dev`.
+- On the board: load the design, send a few hand-written commands (clear
+  to a colour, draw a rectangle) with `pf8-video`, and see them on HDMI.
+- Guide: the board design, the registers, the PS programs.
+
+### 3.3 P3: game frames on HDMI
+
+- `pf8-play`, the trace player: sends a recorded trace to the GPU, one
+  frame per video frame, and can stop and hold any frame
+  ([4.6](#46-the-ps-programs)).
+- `scripts/kvm-frame.py`: turns a KVM snapshot back into a 128×128 frame
+  and compares it with the reference model's
+  ([4.7](#47-checking-frames-through-the-kvm)).
+- Check six game frames (1, 2, 60, 120, 500 and the last). This meets the
+  milestone's first "done when".
+- Guide: checking frames through the KVM.
+
+### 3.4 P4: the whole game at 60 fps
+
+- Play all 948 frames at 60 fps; `pf8-play` counts late frames, which must
+  be zero.
+- Record the board design's timing and size, next to M2's and M3's.
+- The investigations R8 left open: replugging the monitor, hours of
+  running, and getting the console back after a driver re-enable
+  ([5](#5-investigations)).
+- Guide: finished; the overview and the README updated.
+
+## 4. Design
+
+### 4.1 What the board design is made of
+
+![The board design: the PS reaches the board registers through a 128-bit port and a SmartConnect; the registers feed the GPU's command FIFO; the GPU fills the display buffer on the 100 MHz clock, and scanout reads it on the 74.25 MHz clock from the MMCM and sends live video to the DisplayPort controller](img/m4-board-blocks.svg)
+
+- **The PS block and SmartConnect**, as in R8: `M_AXI_HPM0_FPD` at
+  128 bits, converted to 32-bit AXI4-Lite, our window at `0xA000_0000`.
+- **`pf8_board_regs`**: the registers the PS uses
+  ([4.5](#45-registers)). It turns writes to `GPU_CMD` into pushes into the
+  GPU's command FIFO.
+- **`pf8_gpu`**, M2's GPU, unchanged inside, on the 100 MHz clock. Its
+  display buffer moves out of it into a two-clock module of its own
+  ([4.4](#44-the-display-buffer-between-two-clocks)), so the GPU gets
+  ports for it instead.
+- **`pf8_scanout`** on the 74.25 MHz pixel clock ([4.3](#43-scanout)).
+- **The MMCM** that makes the pixel clock, as in R8.
+
+The CPU from M3 is not in this design; it joins in M5. Until then the PS
+plays the CPU's part by sending the GPU's commands.
+
+### 4.2 Clocks and resets
+
+| Clock | Made by | Runs | Timed at |
+|---|---|---|---|
+| `pl_clk0`, 100 MHz | the PS, as the boot firmware set it | the registers, the GPU, the display buffer's write side | 10 ns, set in the build script ([R8, 4.2](../research/r8-video-on-the-board.md#42-vivados-idea-of-the-pl-clock)) |
+| pixel clock, 74.25 MHz | the MMCM, from `pl_clk0` | scanout, the display buffer's read side | derived by Vivado from the 10 ns |
+
+- Everything crossing between the two clocks goes through one of three
+  safe crossings: the two-clock display buffer, a two-flip-flop
+  synchroniser for single bits that change rarely, or a toggle for events
+  (R8's frame counter used one).
+- The 100 MHz side resets from the PS's `pl_resetn0`; the GPU can also be
+  held in reset by a register bit, so the player can start from a known
+  state without reloading the design.
+- The pixel side stays in reset until the MMCM reports `locked`.
+
+### 4.3 Scanout
+
+![Scanout: the picture is 640×640 at x 320 to 959, y 40 to 679; counters step a GPU pixel every 5 video pixels and lines; each pixel is read from the display buffer, mapped through the display palette and the 16 colours, and sent with the syncs delayed to match](img/m4-scanout.svg)
+
+**Timing.** The same counters as R8's `r8_video`: x runs 0–1649 and y
+0–749, with standard 720p syncs and data-enable
+([R8, 6.3](../research/r8-video-on-the-board.md#63-timing-and-the-pixel-clock)).
+
+**Where the picture goes.** 128 × 5 = 640, so the picture is 640×640,
+centred: x from 320 to 959, y from 40 to 679. Everything else is black.
+
+**Scaling without dividing.** Which GPU pixel a video pixel shows is
+x − 320 divided by 5. Dividing is costly in hardware, so scanout keeps two
+small counters instead: one counts 0–4 along the line and steps the GPU
+column each time it wraps, and the same down the frame for rows. Each GPU
+pixel is then shown for 5 pixels on each of 5 lines.
+
+**Reading a pixel.** The display buffer holds the screen as PICO-8 does:
+two pixels a byte, left pixel in the low four bits, 64 bytes a row. So the
+byte address is row × 64 + column ÷ 2 (a shift), and column bit 0 picks
+the half. One read every 10 video pixels is enough, but reading every
+clock is simpler and costs nothing.
+
+**Colours.** The 4-bit index goes through the frame's display palette
+(`disp_pal`, 16 entries of 4 bits, as the GPU's `FLIP` leaves it), then
+through a fixed table of PICO-8's 16 colours to 24-bit RGB, packed as
+R[35:28], G[23:16], B[11:4].
+
+**Lining up.** The RAM read takes a clock, and the two lookups take one
+more each. Syncs and data-enable are delayed by the same number of clocks,
+so every signal leaves together.
+
+**Video off.** A register bit turns the picture off: syncs keep running,
+pixels are black. The board design starts with it off.
+
+### 4.4 The display buffer between two clocks
+
+The display buffer is 8 KB in block RAM. The GPU writes it on the 100 MHz
+clock when it runs `FLIP`; scanout reads it on the 74.25 MHz clock. Block
+RAM has two ports, each with its own clock, so one RAM is the crossing:
+the FPGA guarantees that a word written on one side can be read on the
+other.
+
+What it does not settle is **when**. `FLIP` takes 0.25 ms to copy a
+frame; scanout spends 14 ms reading the picture, every 16.7 ms. If a
+`FLIP` lands while the picture is being read, the top of the screen shows
+the old frame and the bottom the new one, for one video frame: a
+**tear**. M4-Q1 decides whether to prevent it:
+
+- **(A) One buffer, accept tears.** Simplest; 2 block RAMs, as today.
+- **(B) Two buffers, swap at vertical blank.** The GPU always writes the
+  back buffer; scanout reads the front one. When scanout reaches the end
+  of the picture (line 680), if the GPU has finished a `FLIP` since the
+  last swap and is not in the middle of another, the two swap, and the new
+  front buffer's palette is taken with it. 4 block RAMs instead of 2 (of
+  144), and a small handshake between the clocks. The GPU is unchanged: it
+  still writes "the display buffer".
+
+*From Claude:* recommend (B). A game that scrolls would tear visibly with
+(A), and (B) is cheap. The swap handshake is also where `disp_pal` crosses
+the clocks safely: it is copied on the 100 MHz side at the swap and held
+until the next one, so scanout never reads it while it changes.
+
+### 4.5 Registers
+
+Offsets from `0xA000_0000`. Reads of other addresses return `0xDEADBEEF`,
+as in R8.
+
+| Offset | Name | Access | Meaning |
+|---|---|---|---|
+| 0x00 | `ID` | read | `0x50463842`, "PF8B" |
+| 0x04 | `CYCLES` | read | 100 MHz clock cycles, low 32 bits |
+| 0x08 | `CONTROL` | read/write | bit 0 video on; bit 1 hold the GPU in reset |
+| 0x0C | `STATUS` | read | bit 0 pixel clock locked; bit 1 GPU idle; bit 2 a read-back word is waiting |
+| 0x10 | `VIDEO_FRAMES` | read | frames scanout has finished (counted at line 680) |
+| 0x14 | `GPU_FLIPS` | read | frames the GPU has finished |
+| 0x18 | `GPU_SHOWN` | read | the `GPU_FLIPS` number of the frame on screen (with M4-Q1 B) |
+| 0x1C | `GPU_ERRORS` | read | malformed commands the GPU skipped |
+| 0x20 | `GPU_FREE` | read | room in the command FIFO, in words (0–512) |
+| 0x24 | `GPU_CMD` | write | push one command word |
+| 0x28 | `GPU_DROPPED` | read | words written to `GPU_CMD` while the FIFO was full, and lost |
+| 0x2C | `GPU_RB` | read | take one `VRAM_READ` word (0 if none is waiting) |
+
+**The PS never waits on the bus.** In M3 the CPU's store simply waits when
+the FIFO is full. Here a waiting store would stall an ARM core inside the
+bus, and if the GPU ever stopped, Linux would freeze and need a power
+cycle ([R4, 7](../research/r4-kv260-workflow.md#7-recovering-from-mistakes)).
+So the player reads `GPU_FREE` and writes at most that many words; a word
+written to a full FIFO is dropped and counted, which a test can see.
+
+### 4.6 The PS programs
+
+Both are C programs in `ps/`, cross-compiled on `linux-dev` with Ubuntu's
+`aarch64-linux-gnu-gcc` and linked statically, because `linux-dev`'s
+Ubuntu 26.04 has a newer C library than the board's 24.04 (*measured:*
+the board has no compiler). They reach our registers through UIO
+(`/dev/uio*`, found by its name) and the DisplayPort controller through
+`/dev/mem`, as root.
+
+**`pf8-video`** does what R8's `pf8-live` did, in C, plus a watch:
+
+- `pf8-video live`: save the controller's registers, then make the ten
+  writes ([R8, 8.2](../research/r8-video-on-the-board.md#82-the-register-writes))
+  and turn video on.
+- `pf8-video restore`: put the saved values back.
+- While live, it checks `CLK_SRC` and `OUTPUT` twice a second and writes
+  the switch again if the driver has changed them
+  ([R8, 9](../research/r8-video-on-the-board.md#9-when-the-driver-steps-back-in)).
+- `pf8-video cmd <words...>`: push a few command words, for P2's first
+  picture.
+
+**`pf8-play <trace>`** plays a recorded trace:
+
+1. Hold the GPU in reset and let it go, switch to live (the same code as
+   `pf8-video`, shared as a small library).
+2. For each frame: write its words as `GPU_FREE` allows, taking read-back
+   words as they come; then wait until `GPU_FLIPS` counts it.
+3. Wait for `VIDEO_FRAMES` to advance, so each game frame is shown for one
+   video frame: 60 fps. If the GPU finished after the video frame it was
+   meant for, count a **late frame**.
+4. `--hold N` stops after frame N and keeps the picture on screen until
+   stopped, for the KVM check. `--restore` switches back to the console at
+   the end.
+
+### 4.7 Checking frames through the KVM
+
+`scripts/kvm.sh snap` gives a 1280×720 JPEG of the HDMI output.
+`scripts/kvm-frame.py` turns it back into a frame:
+
+1. Take the 640×640 picture at (320, 40).
+2. For each of the 128×128 GPU pixels, average the middle 3×3 of its 5×5
+   block, away from the edges JPEG blurs.
+3. Pick the nearest of PICO-8's 16 colours, as the KVM shows them: squeezed
+   into the 16–235 range
+   ([R8, 8.3](../research/r8-video-on-the-board.md#83-what-showed-on-hdmi)).
+4. Write a frame file, and compare it with the reference model's frame
+   using `pf8frame compare`. Every pixel must match.
+
+It also checks the borders are black, and fails if any colour is far from
+every PICO-8 colour (a sign of a wrong format or a torn frame), rather than
+rounding it to the nearest.
+
+### 4.8 Testing in simulation
+
+`video_tb`, a Verilator bench, runs `pf8_gpu`, the display buffer and
+`pf8_scanout` with both clocks. One step of the bench is a common unit
+of time: the 100 MHz clock ticks every 297 units and the pixel clock
+every 400, which is exactly 100 : 74.25. The bench feeds a trace to the
+GPU and the reference model, as `gpu_tb` does, and captures every pixel
+scanout sends.
+
+Tests:
+
+- **Timing:** 1650 clocks a line, 750 lines a frame, syncs and data-enable
+  exactly where 720p puts them, 1280×720 pixels with data-enable high.
+- **Frames:** for M2's test traces and the first game frames, every
+  captured picture is black outside the 640×640 square, each 5×5 block is
+  one colour, and the 128×128 frame read back from it matches the
+  reference model's.
+- **Palette:** a trace that changes the display palette between frames;
+  each frame shows its own palette.
+- **No tears** (with M4-Q1 B): a bench option makes the GPU `FLIP` at
+  chosen lines; every captured picture must be one whole frame, and a new
+  frame appears only after line 680.
+- **Clock ratios:** the same tests with the pixel clock a little faster
+  and slower, so nothing depends on the exact ratio.
+- **Mutations:** as in M2 and M3, bugs put in by hand (an off-by-one in the
+  timing, the wrong nibble, a missing delay) must each fail a test.
+
+The pixel clock only ticks while the bench captures, so the GPU can run
+to frame 120 at full simulation speed first.
+
+### 4.9 Files and build
+
+| Path | What |
+|---|---|
+| `hw/video/rtl/pf8_scanout.sv` | scanout |
+| `hw/video/rtl/pf8_dispbuf.sv` | the two-clock display buffer (and swap) |
+| `hw/video/tb/video_tb.cpp`, `hw/video/tests/` | the bench and its tests, in CMake like M2's and M3's |
+| `hw/board/rtl/pf8_board.sv`, `pf8_board_regs.sv` | the board's top module and registers |
+| `hw/board/build.tcl`, `build.sh`, `pf8.dts` | the Vivado build, the overlay; `build.sh` also makes the `.bit.bin`, `.dtbo` and app folder |
+| `ps/` | `pf8-video`, `pf8-play` and their shared code; a CMake toolchain file for aarch64 |
+| `scripts/kvm-frame.py` | the KVM frame check |
+| `docs/video-hardware.md` | the guide |
+
+- `pf8_gpu.sv` changes only at its edge: the display buffer's write port
+  becomes ports of the module, and the console (M3) gets the one-clock
+  display buffer it had, so all M3 tests still pass unchanged.
+- The overview's repository table gains `hw/video/`.
+- The board build, like M3's FPGA build, is a script, not a CMake test,
+  because it needs Vivado; the PS programs build in CMake when the cross
+  compiler is installed.
+
+## 5. Investigations
+
+| ID | Investigation | Why it matters | When |
+|---|---|---|---|
+| M4-I1 | Unplug and replug the KVM's HDMI while live ([R8-I1](../research/r8-video-on-the-board.md#12-not-yet-answered)) | A reconnected monitor should get the picture back | P4 |
+| M4-I2 | Leave the game looping for hours ([R8-I2](../research/r8-video-on-the-board.md#12-not-yet-answered)) | R8 tested minutes | P4 |
+| M4-I3 | Find what the driver's re-enable changes beyond the saved registers ([R8-I3](../research/r8-video-on-the-board.md#12-not-yet-answered)) | So `restore` always brings the console back | P4 |
+| M4-I4 | A static aarch64 program built on `linux-dev` runs on the board | The PS programs depend on it | Start of P2 |
+
+R4-I1 to R4-I3 and R5-I1 to R5-I4 were answered by
+[R8](../research/r8-video-on-the-board.md#1-question-and-short-answer);
+R2-I1, R2-I2 and R3-I2 by M2 and M3's FPGA builds.
 
 ## 6. Open questions
 
-None yet; raised at the check-in after M3.
+- **M4-Q1: tears.** Keep one display buffer and accept a torn video frame
+  when a `FLIP` lands mid-picture (A), or two buffers swapped at vertical
+  blank (B)? *From Claude:* recommend B
+  ([4.4](#44-the-display-buffer-between-two-clocks)).
+- **M4-Q2: the 720p kernel argument.** It is on the board now
+  ([R8, Appendix B](../research/r8-video-on-the-board.md#appendix-b-changes-made-to-the-board)):
+  the Linux console is 1280×720 instead of 2560×1440. Keep it permanently,
+  and record it in the board's setup notes? *From Claude:* recommend yes;
+  Option B needs it, and it is undone with one line.
+- **M4-Q3: language for the PS programs.** C, cross-compiled and static
+  ([4.6](#46-the-ps-programs)), or something else? *From Claude:*
+  recommend C, like the rest of the project; they become the console
+  daemon in M5.

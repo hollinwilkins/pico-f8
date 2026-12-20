@@ -201,22 +201,27 @@ overlays can be compiled on either machine.
 
 ## 8. Not yet answered
 
+None. All three are answered:
+
 ### R4-I1: Install Vivado
 
-Install Vivado 2026.x and its free licence on `linux-dev`, check that `vivado` and `bootgen` run in batch mode, and record the install
-size and path. Needs the user to sign in to AMD.
+Done during M2: Vivado 2026.2 with the free BASIC licence tier
+([overview, 5.3](../planning/overview.md#53-pinned-tools)).
 
 ### R4-I2: Minimal Tcl build
 
-Build the smallest useful design from a Tcl script: the PS block, one
-register window with a counter, a `.bit.bin`, and an overlay. Load it with
-`xmutil` and read the counter through UIO. This proves the whole path before
-M4's video work. *From Claude, tentative:* this is the first task of M4.
+Done in [R8, 4](r8-video-on-the-board.md#4-building-and-loading-a-design-r4-i2):
+one Tcl script builds the design in under 3 minutes, `xmutil` loads it in
+0.6 seconds, and Linux reads its registers through UIO. Two things this
+section did not foresee: the PS's port to the PL is 128 bits wide on this
+board, and Vivado's estimate of the PL clock differs from the board's
+([R8, 4.2](r8-video-on-the-board.md#42-vivados-idea-of-the-pl-clock),
+[R8, 5.2](r8-video-on-the-board.md#52-the-port-is-128-bits-wide)).
 
 ### R4-I3: Confirm PL addresses
 
-Confirm the `M_AXI_HPM0_FPD` address range in Vivado's address editor and
-check that the overlay's UIO node matches it.
+Done in [R8, 5.1](r8-video-on-the-board.md#51-the-address): our window is
+at `0xA000_0000`, and the overlay's UIO node maps exactly that.
 
 ## 9. Open questions
 

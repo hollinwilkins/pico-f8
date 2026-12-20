@@ -1,8 +1,7 @@
 # R5: Live video from the PL into the DisplayPort controller
 
-Status: research complete as far as possible without a PL design. The
-decisive tests need a bitstream and happen in milestone M4 (video on the
-board). This is the project's biggest risk.
+Status: research complete. The decisive test, Option B on the board, was
+done in [R8](r8-video-on-the-board.md), and it works.
 
 **Provenance and status labels used in this document**
 
@@ -217,12 +216,15 @@ already does for the console. Two variants:
 
 ## 7. Not yet answered
 
-| ID | Investigation | Why it matters | When |
-|---|---|---|---|
-| R5-I1 | Read UG1085's live video interface chapter: PL-side signal names, widths, sync polarity, and the controller's clocking rules | Defines the scanout block's outputs | Before M4 design |
-| R5-I2 | Try Option B on the board with a test-pattern PL design | Decides the video approach | Start of M4 |
-| R5-I3 | If B fails, try Option A with an overlay or base device-tree change | Second choice | M4 |
-| R5-I4 | Check the board's kernel source (Ubuntu `linux-xilinx` 6.8) for the driver's live-mode code | Explains A's chances without trial and error | Before M4 |
+None. All four are answered in
+[R8](r8-video-on-the-board.md#1-question-and-short-answer):
+
+| ID | Investigation | Answer |
+|---|---|---|
+| R5-I1 | Live-input signals, widths, sync polarity, clocking | [R8, 6](r8-video-on-the-board.md#6-the-live-video-signals-r5-i1): the PL makes the pixel clock and all timing; 8-bit colour at the top of each 12-bit field; the controller goes by data-enable, and sync polarity does not matter ([R8, 8.4](r8-video-on-the-board.md#84-which-signals-the-controller-uses)) |
+| R5-I2 | Try Option B with a test pattern | [R8, 8](r8-video-on-the-board.md#8-switching-to-live-video-r5-i2): **it works**, with ten register writes; the driver undoes them when it re-enables the display ([R8, 9](r8-video-on-the-board.md#9-when-the-driver-steps-back-in)) |
+| R5-I3 | Try Option A if B fails | Not needed, since B works; A would need a kernel driver ([R8, 7](r8-video-on-the-board.md#7-what-the-boards-driver-does-with-live-video-r5-i4)) |
+| R5-I4 | The board's driver's live-mode code | [R8, 7](r8-video-on-the-board.md#7-what-the-boards-driver-does-with-live-video-r5-i4): live mode only through another kernel driver; every display enable sets the clock and timing source back |
 
 ## 8. Open questions
 

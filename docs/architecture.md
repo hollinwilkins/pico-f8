@@ -386,7 +386,7 @@ milestones.
 
 ## Open questions
 
-- Does the STDP4320 splitter pass audio to HDMI? Researched in R8, before
+- Does the STDP4320 splitter pass audio to HDMI? Researched in R9, before
   the sound milestone.
 - Program RAM size (URAM budget vs. typical game size); measured in M3
   ([R3-I3](research/r3-riscv-core.md#8-not-yet-answered)).

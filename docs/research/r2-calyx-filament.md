@@ -261,11 +261,13 @@ pixel, as the architecture draft proposes.
 
 ## 9. Not yet answered
 
-| ID | Investigation | Why it matters | When |
-|---|---|---|---|
-| R2-I1 | Clock speed Calyx designs reach on the KV260 | Sets the GPU clock and confirms the 100 MHz assumption in [4.4](#44-measured-cost-of-control) | First Vivado build (M2 or M4) |
-| R2-I2 | FPGA resources used by the GPU and float units | Feeds the whole-chip budget | First Vivado build |
-| R2-I3 | Build the FIFO-to-Calyx connection described in [7](#7-how-the-pieces-fit-together) | Not yet tried | Start of M2 |
+None. All three were answered after this research was written:
+
+| ID | Investigation | Answer |
+|---|---|---|
+| R2-I1 | Clock speed Calyx designs reach on the KV260 | *Measured* in M2: the GPU alone meets 100 MHz with 2.9 ns to spare, about 141 MHz ([milestone 2, P7](../planning/milestone2.md#37-p7-fpga-build-check)); inside the whole console it still meets 100 MHz ([milestone 3, P6](../planning/milestone3.md#36-p6-fpga-build-check)) |
+| R2-I2 | FPGA resources used by the GPU and float units | *Measured* in M2: 3 141 LUTs (2.7%), 890 flip-flops, 18 block RAMs (12.5%) ([milestone 2, P7](../planning/milestone2.md#37-p7-fpga-build-check)) |
+| R2-I3 | Build the FIFO-to-Calyx connection described in [7](#7-how-the-pieces-fit-together) | Built and measured in [R6](r6-gpu-building-blocks.md#5-reading-commands-from-the-fifo-m2-i1), then used by the GPU in M2 |
 
 ## 10. Open questions
 

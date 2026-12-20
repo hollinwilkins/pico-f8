@@ -1,8 +1,9 @@
 # pico-f8 plan: overview of the first version
 
-Status: M1 and M2 are done and reviewed. M3 is built (P1–P6 done) and
-waits for the owner's review. M4–M6 are outlines only and
-will be designed at the check-in before each one starts.
+Status: M1–M3 are done. M4 is researched ([R8](../research/r8-video-on-the-board.md))
+and designed, and waits for the owner's check-in before building. M5 and
+M6 are outlines only and will be designed at the check-in before each one
+starts.
 
 **Provenance and status labels used in this plan**
 
@@ -104,7 +105,8 @@ sends pixels straight into the PS DisplayPort controller. First a test
 pattern, then GPU frames driven by recorded commands, appear on HDMI.
 
 Done when: a GPU-drawn game frame shows on the HDMI output, checked through
-the KVM. Outline: [milestone4.md](milestone4.md).
+the KVM. Researched: [R8](../research/r8-video-on-the-board.md), where a PL
+test pattern already reached HDMI. Designed: [milestone4.md](milestone4.md).
 
 ### 3.5 M5: the game on the board
 
@@ -116,7 +118,7 @@ Done when: the game is playable on HDMI with the keyboard. Outline:
 
 ### 3.6 M6: sound
 
-Research sound (R8) first, then build the sound unit the game needs, check
+Research sound (R9) first, then build the sound unit the game needs, check
 it in simulation against the reference model, and play it over HDMI.
 
 Done when: the game on the board has sound. Outline:
@@ -179,7 +181,9 @@ them.
 | `hw/gpu/` | GPU: calyx-py sources and SystemVerilog | M2 |
 | `hw/sim/` | Verilator test benches | M1 (smoke test) |
 | `hw/console/` | The console around the GPU: CV32E40P, RAMs, bus, registers | M3 |
-| `hw/board/` | Vivado Tcl scripts, overlays | M4 |
+| `hw/video/` | Scanout and the two-clock display buffer | M4 |
+| `hw/board/` | The board design: top module, registers, Vivado Tcl scripts, overlays | M4 |
+| `hw/experiments/` | Research experiments (R6–R8), kept to be re-run | R6 |
 | `ps/` | Programs that run on the board's Linux | M4 |
 | `third_party/` | Submodules: Calyx, Filament, CV32E40P | M1 / M3 |
 | `scripts/` | Setup and board-control scripts (exists) | — |
@@ -217,4 +221,5 @@ None at this level. Each milestone document has its own.
 | R5 | [r5-dp-live-video.md](../research/r5-dp-live-video.md) | Live video into the DisplayPort controller |
 | R6 | [r6-gpu-building-blocks.md](../research/r6-gpu-building-blocks.md) | GPU building blocks in Calyx: FIFO connection, command choice, cycles per pixel, simulation speed (M2 check-in) |
 | R7 | [r7-console-cpu.md](../research/r7-console-cpu.md) | The console CPU in simulation: divide and square root, bus waits, start-up and C library, simulation speed, program RAM size, UltraRAM, CV32E40P on the FPGA (M3 check-in) |
-| R8 | not yet written | Sound; researched just before M6 |
+| R8 | [r8-video-on-the-board.md](../research/r8-video-on-the-board.md) | Video on the board: a minimal Tcl design, PL addresses, the live-video signals, the driver's live code, and switching the DisplayPort controller to live video (M4 check-in) |
+| R9 | not yet written | Sound; researched just before M6 |

@@ -1,0 +1,21 @@
+// R8 experiment 1's device-tree overlay: program the PL with pf8r8.bit.bin
+// and give Linux a UIO device for the register window at 0xA000_0000
+// (R4, section 5.2).
+/dts-v1/;
+/plugin/;
+
+&fpga_full {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    firmware-name = "pf8r8.bit.bin";
+    resets = <&zynqmp_reset 116>, <&zynqmp_reset 117>, <&zynqmp_reset 118>, <&zynqmp_reset 119>;
+};
+
+&amba {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    pf8r8@a0000000 {
+        compatible = "generic-uio";
+        reg = <0x0 0xa0000000 0x0 0x10000>;
+    };
+};

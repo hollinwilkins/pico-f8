@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="1000" height="420" fill="#fff"/>
+
+<!-- the screen, scale 0.25: 1280x720 -> 320x180 -->
+<text x="20" y="28" font-weight="bold">Where the picture goes</text>
+<rect x="20" y="40" width="320" height="180" fill="#111" stroke="#333"/>
+<rect x="100" y="50" width="160" height="160" fill="#e8f5e9" stroke="#2e7d32"/>
+<text x="180" y="122" text-anchor="middle" font-size="13">128 × 128</text>
+<text x="180" y="140" text-anchor="middle" font-size="12">each pixel 5 × 5</text>
+<text x="180" y="156" text-anchor="middle" font-size="12">= 640 × 640</text>
+<text x="60" y="135" text-anchor="middle" font-size="11" fill="#ccc">black</text>
+<text x="300" y="135" text-anchor="middle" font-size="11" fill="#ccc">black</text>
+<text x="100" y="236" text-anchor="middle" font-size="11">x 320</text>
+<text x="260" y="236" text-anchor="middle" font-size="11">x 959</text>
+<text x="20" y="236" font-size="11">0</text>
+<text x="340" y="236" text-anchor="end" font-size="11">1279</text>
+<text x="346" y="54" font-size="11">y 40</text>
+<text x="346" y="212" font-size="11">y 679</text>
+
+<!-- pipeline -->
+<text x="420" y="28" font-weight="bold">One pixel, step by step</text>
+<rect x="420" y="40" width="140" height="96" rx="6" fill="#fff" stroke="#333"/>
+<text x="490" y="64" text-anchor="middle" font-weight="bold">counters</text>
+<text x="490" y="84" text-anchor="middle" font-size="12">x, y (timing)</text>
+<text x="490" y="102" text-anchor="middle" font-size="12">sub-x, sub-y: 0–4</text>
+<text x="490" y="120" text-anchor="middle" font-size="12">column, row: 0–127</text>
+
+<rect x="600" y="40" width="160" height="96" rx="6" fill="#fff6e0" stroke="#b37a00"/>
+<text x="680" y="64" text-anchor="middle" font-weight="bold">display buffer</text>
+<text x="680" y="84" text-anchor="middle" font-size="12">byte row×64 + col÷2</text>
+<text x="680" y="102" text-anchor="middle" font-size="12">col bit 0: which half</text>
+<text x="680" y="120" text-anchor="middle" font-size="12">→ index 0–15</text>
+<line x1="560" y1="88" x2="596" y2="88" stroke="#333" marker-end="url(#a)"/>
+
+<rect x="800" y="40" width="170" height="96" rx="6" fill="#fff" stroke="#333"/>
+<text x="885" y="64" text-anchor="middle" font-weight="bold">display palette</text>
+<text x="885" y="84" text-anchor="middle" font-size="12">disp_pal: 16 × 4 bits</text>
+<text x="885" y="102" text-anchor="middle" font-size="12">from the frame's FLIP</text>
+<text x="885" y="120" text-anchor="middle" font-size="12">→ colour 0–15</text>
+<line x1="760" y1="88" x2="796" y2="88" stroke="#333" marker-end="url(#a)"/>
+
+<rect x="800" y="180" width="170" height="96" rx="6" fill="#e8f5e9" stroke="#2e7d32"/>
+<text x="885" y="204" text-anchor="middle" font-weight="bold">PICO-8 colours</text>
+<text x="885" y="224" text-anchor="middle" font-size="12">fixed table</text>
+<text x="885" y="242" text-anchor="middle" font-size="12">→ 24-bit RGB, or black</text>
+<text x="885" y="260" text-anchor="middle" font-size="12">outside the picture</text>
+<line x1="885" y1="136" x2="885" y2="176" stroke="#333" marker-end="url(#a)"/>
+
+<rect x="600" y="180" width="160" height="96" rx="6" fill="#fff" stroke="#333"/>
+<text x="680" y="204" text-anchor="middle" font-weight="bold">delay line</text>
+<text x="680" y="224" text-anchor="middle" font-size="12">hsync, vsync, de,</text>
+<text x="680" y="242" text-anchor="middle" font-size="12">"inside the picture"</text>
+<text x="680" y="260" text-anchor="middle" font-size="12">held back 3 clocks</text>
+<path d="M490,136 L490,228 L596,228" fill="none" stroke="#333" marker-end="url(#a)"/>
+
+<!-- outputs -->
+<rect x="600" y="320" width="370" height="70" rx="6" fill="#d6e6ff" stroke="#2b5fb3" stroke-width="1.5"/>
+<text x="785" y="346" text-anchor="middle" font-weight="bold">to the DisplayPort live input</text>
+<text x="785" y="368" text-anchor="middle" font-size="12">pixel1 = R[35:28] G[23:16] B[11:4]; de, hsync, vsync</text>
+<line x1="885" y1="276" x2="885" y2="316" stroke="#333" marker-end="url(#a)"/>
+<line x1="680" y1="276" x2="680" y2="316" stroke="#333" marker-end="url(#a)"/>
+<path d="M760,250 L780,250 L780,228 L796,228" fill="none" stroke="#333" marker-end="url(#a)"/>
+<text x="20" y="300" font-size="13">The counters step the GPU column once every 5 pixels</text>
+<text x="20" y="320" font-size="13">and the GPU row once every 5 lines, so no divider is</text>
+<text x="20" y="340" font-size="13">needed. Each stage is one clock; the syncs wait the</text>
+<text x="20" y="360" font-size="13">same number of clocks so everything leaves together.</text>
+</svg>

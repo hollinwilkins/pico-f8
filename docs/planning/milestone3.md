@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed and reviewed; P1–P6 done, waiting for the owner's check-in at the end of M3. The check-in
+Status: done. P1–P6 built, and accepted by the owner at the end of M3. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
