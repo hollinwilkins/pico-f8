@@ -34,10 +34,10 @@
 
 #include "Vpf8_gpu.h"
 #include "Vpf8_gpu___024root.h"
+#include "gpu_check.h"
 
-extern "C" {
-#include "pf8ref.h"
-}
+using gpu_check::GpuView;
+using gpu_check::RefFeeder;
 
 static constexpr long kIdleTimeout = 20'000'000;  // cycles; ~0.2 s of GPU time at 100 MHz
 
@@ -45,37 +45,11 @@ namespace {
 
 struct Bench {
     Vpf8_gpu top;
-    pf8ref *ref = nullptr;
+    RefFeeder feeder;   // the reference model, fed the same words (gpu_check.h)
     long cycles = 0;
     long busy = 0;      // cycles with idle low
     long rb_every = 1;  // read a read-back word every this many cycles
-    long rb_words = 0;  // read-back words read and matched
     long rb_full_cycles = 0;  // cycles the read-back FIFO was full: a VRAM_READ waits then
-    std::string rb_error;
-
-    // Words on their way to the reference model, in order. The model runs a
-    // command the moment its last word arrives, and its read-back queue
-    // drops words once full; the GPU instead waits for room. So a VRAM_READ
-    // (and everything after it) waits here until the model's queue is
-    // empty, which makes the model wait the way the GPU does. One read is at
-    // most 1 024 words (PF8G_VRAM_READ_MAX), so it then always fits.
-    std::deque<uint32_t> ref_queue;
-    unsigned ref_args_left = 0;  // argument words of the command being given to the model
-
-    void feed_ref()
-    {
-        while (!ref_queue.empty()) {
-            uint32_t w = ref_queue.front();
-            if (ref_args_left == 0) {  // w is a header
-                if (PF8G_CMD_OP(w) == PF8G_OP_VRAM_READ && ref->rb_count) return;
-                ref_args_left = PF8G_CMD_COUNT(w);
-            } else {
-                ref_args_left--;
-            }
-            pf8ref_write(ref, w);
-            ref_queue.pop_front();
-        }
-    }
 
     void tick()
     {
@@ -84,19 +58,7 @@ struct Bench {
         // and check it against the reference model's next word.
         top.rb_pop = 0;
         if (!top.reset && !top.rb_empty && cycles % rb_every == 0) {
-            uint32_t want;
-            char msg[96];
-            feed_ref();
-            if (!pf8ref_read(ref, &want)) {
-                std::snprintf(msg, sizeof msg, "read-back word %ld: hw 0x%08x, ref has none",
-                              rb_words, (unsigned)top.rb_data);
-                if (rb_error.empty()) rb_error = msg;
-            } else if (top.rb_data != want) {
-                std::snprintf(msg, sizeof msg, "read-back word %ld: hw 0x%08x ref 0x%08x", rb_words,
-                              (unsigned)top.rb_data, (unsigned)want);
-                if (rb_error.empty()) rb_error = msg;
-            }
-            rb_words++;
+            feeder.check_read(top.rb_data);
             top.rb_pop = 1;
         }
         top.clk = 0;
@@ -140,78 +102,21 @@ struct Bench {
             if (n == kIdleTimeout) return false;
             tick();
         }
-        feed_ref();
+        feeder.feed();
         return true;
     }
 
-    uint8_t vram(int a) { return top.rootp->pf8_gpu__DOT__vram__DOT__mem[a]; }
-    uint8_t disp(int a) { return top.rootp->pf8_gpu__DOT__display__DOT__mem[a]; }
+    GpuView view()
+    {
+        GpuView v;
+        v.vram = [this](int a) { return (uint8_t)top.rootp->pf8_gpu__DOT__vram__DOT__mem[a]; };
+        v.display = [this](int a) { return (uint8_t)top.rootp->pf8_gpu__DOT__display__DOT__mem[a]; };
+        v.pal = top.disp_pal;
+        v.flips = top.flips;
+        v.errors = top.errors;
+        return v;
+    }
 };
-
-// A displayed frame: 128 x 128 colour indices with the palette applied.
-void hw_frame(Bench &b, uint8_t out[PF8G_SCREEN_W * PF8G_SCREEN_H])
-{
-    uint64_t pal = b.top.disp_pal;
-    for (int i = 0; i < PF8G_SCREEN_W * PF8G_SCREEN_H / 2; i++) {
-        uint8_t v = b.disp(i);
-        out[2 * i] = (pal >> (4 * (v & 0x0F))) & 0x0F;
-        out[2 * i + 1] = (pal >> (4 * (v >> 4))) & 0x0F;
-    }
-}
-
-bool write_file(const char *path, const void *data, size_t n)
-{
-    FILE *f = std::fopen(path, "wb");
-    bool ok = f && std::fwrite(data, 1, n, f) == n;
-    if (f) std::fclose(f);
-    if (!ok) std::fprintf(stderr, "could not write %s\n", path);
-    return ok;
-}
-
-// Compare everything; print the first few differences.
-bool compare(Bench &b, const pf8ref &ref, const char *when, const char *out_prefix)
-{
-    int bad = 0;
-    auto report = [&](const char *what, long addr, unsigned hw, unsigned want) {
-        if (bad++ < 8)
-            std::fprintf(stderr, "%s: %s[0x%04lx] hw 0x%02x ref 0x%02x\n", when, what, addr, hw, want);
-    };
-    for (int a = 0; a < PF8G_VRAM_SIZE; a++)
-        if (b.vram(a) != ref.vram[a]) report("vram", a, b.vram(a), ref.vram[a]);
-    for (int a = 0; a < (int)sizeof ref.display; a++)
-        if (b.disp(a) != ref.display[a]) report("display", a, b.disp(a), ref.display[a]);
-    for (int i = 0; i < 16; i++) {
-        unsigned hw = (b.top.disp_pal >> (4 * i)) & 0x0F;
-        if (hw != ref.display_pal[i]) report("display palette", i, hw, ref.display_pal[i]);
-    }
-    if (b.top.errors != ref.errors) report("errors", 0, b.top.errors, ref.errors);
-    if (b.top.flips != ref.flips) report("flips", 0, b.top.flips, ref.flips);
-    if (!b.rb_error.empty()) {
-        std::fprintf(stderr, "%s: %s\n", when, b.rb_error.c_str());
-        bad++;
-    }
-    if (!b.ref_queue.empty()) {
-        std::fprintf(stderr, "%s: %zu words never reached the reference model: a VRAM_READ is waiting for "
-                     "the model's read-back queue to empty\n", when, b.ref_queue.size());
-        bad++;
-    }
-    if (ref.rb_count) {
-        std::fprintf(stderr, "%s: the reference model has %u read-back words the GPU never sent\n",
-                     when, ref.rb_count);
-        bad++;
-    }
-    if (bad > 8) std::fprintf(stderr, "%s: %d differences in all\n", when, bad);
-
-    if (bad && out_prefix) {
-        static uint8_t hw[PF8G_SCREEN_W * PF8G_SCREEN_H], want[PF8G_SCREEN_W * PF8G_SCREEN_H];
-        hw_frame(b, hw);
-        pf8ref_frame(&ref, want);
-        std::string p(out_prefix);
-        write_file((p + ".hw.frames").c_str(), hw, sizeof hw);
-        write_file((p + ".ref.frames").c_str(), want, sizeof want);
-    }
-    return bad == 0;
-}
 
 std::vector<uint32_t> load_trace(const char *path)
 {
@@ -261,7 +166,7 @@ int main(int argc, char **argv)
     static pf8ref ref;
     pf8ref_init(&ref);
     static Bench b;
-    b.ref = &ref;
+    b.feeder.ref = &ref;
     b.rb_every = rb_every < 1 ? 1 : rb_every;
     b.reset();
 
@@ -271,7 +176,7 @@ int main(int argc, char **argv)
         return 1;
     }
     std::printf("power-on: %ld cycles\n", b.cycles);
-    if (!compare(b, ref, "power-on", out_prefix)) return 1;
+    if (!gpu_check::compare_all(b.view(), b.feeder, "power-on", out_prefix)) return 1;
 
     const long start_busy = b.busy;
     long frames = 0, frame_start_busy = b.busy, max_frame = 0, flip_total = 0, flip_max = 0;
@@ -294,9 +199,9 @@ int main(int argc, char **argv)
         long flip_start = b.busy;
         for (size_t k = 0; k < len; k++) {
             b.push(words[i + k]);
-            b.ref_queue.push_back(words[i + k]);  // see Bench::ref_queue
+            b.feeder.queue.push_back(words[i + k]);  // see RefFeeder
         }
-        b.feed_ref();
+        b.feeder.feed();
         i += len;
         if (!flip) continue;
 
@@ -318,10 +223,10 @@ int main(int argc, char **argv)
 
         char when[64];
         std::snprintf(when, sizeof when, "frame %ld", frames);
-        if (!compare(b, ref, when, out_prefix)) return 1;
+        if (!gpu_check::compare_all(b.view(), b.feeder, when, out_prefix)) return 1;
         if (frames_out) {
             static uint8_t shown[PF8G_SCREEN_W * PF8G_SCREEN_H];
-            hw_frame(b, shown);
+            gpu_check::hw_frame(b.view(), shown);
             std::fwrite(shown, 1, sizeof shown, frames_out);
         }
         frames++;
@@ -332,10 +237,10 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "GPU stuck at the end of the trace\n");
         return 1;
     }
-    if (!compare(b, ref, "end of trace", out_prefix)) return 1;
+    if (!gpu_check::compare_all(b.view(), b.feeder, "end of trace", out_prefix)) return 1;
 
     if (frames_out) std::fclose(frames_out);
-    std::printf("%ld frames match, %ld read-back words match, %ld errors counted\n", frames, b.rb_words,
+    std::printf("%ld frames match, %ld read-back words match, %ld errors counted\n", frames, b.feeder.rb_words,
                 (long)ref.errors);
     if (b.rb_full_cycles) std::printf("read-back FIFO full for %ld cycles\n", b.rb_full_cycles);
     if (frames) {

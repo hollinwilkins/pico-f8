@@ -18,7 +18,12 @@ verilate_tb(gpu_tb TOP pf8_gpu
             "${core_sv}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tb/gpu_tb.cpp"
     INCLUDES "${PROJECT_SOURCE_DIR}/refmodel" "${PROJECT_SOURCE_DIR}/sdk/include"
-    LIBS pf8_refmodel)
+             "${CMAKE_CURRENT_SOURCE_DIR}/tb"
+    LIBS pf8_refmodel
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tb/gpu_check.h")
+# The console (hw/console) builds the same GPU into its own test bench.
+add_custom_target(gpu_core_sv DEPENDS "${core_sv}")
+set(PF8_GPU_CORE_SV "${core_sv}" PARENT_SCOPE)
 
 # Test traces, packed by the SDK itself.
 add_executable(gpu_traces tests/traces.c)

@@ -1,9 +1,9 @@
 # The pico-f8 console hardware: a guide for newcomers
 
-Status: covers milestone 3's P1: the CPU, the bus, program RAM, the
-registers that do not involve the GPU, reset and loading, and the start-up
-code. The GPU and frame timing (P2), the game (P3), carts (P4) and the FPGA
-build (P6) are added as they are built. The design and its reasons are in
+Status: covers milestone 3's P1 (the CPU, the bus, program RAM, reset and
+loading, the start-up code) and P2 (the GPU, its registers, frame timing
+and buttons). The game (P3), carts (P4) and the FPGA build (P6) are added
+as they are built. The design and its reasons are in
 [milestone3.md](planning/milestone3.md); the research behind it in
 [R7](research/r7-console-cpu.md). This guide explains how it works.
 
@@ -21,6 +21,8 @@ Contents
   - [4.3 Bad accesses](#43-bad-accesses)
 - [5. Memory](#5-memory)
 - [6. Registers](#6-registers)
+  - [6.1 Registers that wait](#61-registers-that-wait)
+  - [6.2 Frame timing and buttons](#62-frame-timing-and-buttons)
 - [7. Reset and loading](#7-reset-and-loading)
 - [8. Programs for the console](#8-programs-for-the-console)
   - [8.1 Start-up code](#81-start-up-code)
@@ -54,8 +56,9 @@ clock.
 
 ![pf8_console: CV32E40P's instruction and data ports go to pf8_bus, which decodes the address to program RAM, the cart buffer or pf8_mmio; pf8_mmio passes words to and from pf8_gpu; a loader outside writes both RAMs and the seed while the core is in reset; buttons come from outside; frames come out of the GPU](planning/img/m3-console-blocks.svg)
 
-(After P1 the registers and the bus are in place; the GPU is connected
-in P2.)
+The GPU is M2's, unchanged: the console gives it command words through
+its FIFO and takes `VRAM_READ` words from its read-back FIFO, both through
+registers ([6.1](#61-registers-that-wait)).
 
 To the CPU, everything is an address. The **memory map** says what is
 where:
@@ -262,9 +265,66 @@ loads and stores); reading a write-only register, writing a read-only
 one, or using an unused offset is a bad access.
 
 Inside, `pf8_mmio` is a `case` on the register number (the offset divided
-by 4) that says whether the request is allowed and what a read returns,
-and an `always_ff` block that updates the counters every cycle and
-records the answer for the next cycle.
+by 4) that says whether the request is allowed (`ok`), what a read returns
+(`value`) and whether it may go ahead now (`ready`), and an `always_ff`
+block that updates the counters every cycle and records the answer for the
+next cycle.
+
+### 6.1 Registers that wait
+
+Three registers use the bus's `gnt` ([4.1](#41-two-ports-one-handshake))
+to make the core wait, so the SDK never has to check before it acts:
+
+- **`GPU_CMD`** grants a store only while the GPU's command FIFO is not
+  full. The store is then the FIFO's `push`, in the same cycle. The CPU can
+  send words far faster than the GPU draws them; when the 512-word FIFO
+  fills, the CPU simply stops until there is room (*from user*, at the M3
+  check-in).
+- **`GPU_READ`** grants a load only while the read-back FIFO has a word.
+  The load is the FIFO's `pop`, and the word is the answer. The SDK sends a
+  `VRAM_READ` and immediately reads, and each read waits for the GPU to
+  get there.
+- **`FRAME_WAIT`** grants a load only at a frame tick
+  ([6.2](#62-frame-timing-and-buttons)).
+
+In SystemVerilog it is one line, `io_gnt = !ok || ready`: a request that
+is not allowed at all (a bad access) never waits, anything else waits
+until it is `ready`.
+
+`GPU_STATUS` lets a program look without waiting: bit 0 is high when the
+GPU has finished every command it was given (`idle`), bit 1 when the
+command FIFO is full, bit 2 when the read-back FIFO is empty.
+
+### 6.2 Frame timing and buttons
+
+The game runs one frame per **frame tick**. The SDK's frame loop (P3) is
+"wait in `FRAME_WAIT`, run one frame, repeat". There are two kinds of
+tick, chosen by the console's `frame_fast` input:
+
+- **Timed** (the FPGA): a counter, `timer`, counts clock cycles and ticks
+  every `frame_period` cycles: 1 666 667 at 100 MHz is 60 per second. In M4
+  the tick will come from the video output instead.
+- **Fast** (simulation): a tick as soon as the core is waiting in
+  `FRAME_WAIT` and the GPU is idle. The game cannot tell the difference: it
+  waits either way, and its frame starts with the GPU finished. But the
+  simulation skips the idle time, which is most of a real frame: about
+  150 000 cycles a frame instead of 1 666 667
+  ([R7, section 8](research/r7-console-cpu.md#8-simulation-speed-m3-i4)).
+
+At each tick `FRAME` goes up by one, and the 16 button wires from outside
+are copied into `BUTTONS`. Copying them at the tick, rather than reading
+the wires whenever the game asks, means the buttons stay the same for a
+whole frame, as they do on the desktop.
+
+The test bench drives the button wires from an input log: while `FRAME`
+is `n` it puts the log's byte `n` on them, so the tick that starts frame
+`n` latches byte `n`, and frame `n` of the game sees the buttons the
+desktop's frame `n` saw.
+
+Fast mode trusts the GPU's `idle` flag to mean finished. That holds only
+if `idle`, once high, never drops again without a new command word: the
+test bench checks that on every cycle of every test
+([9.1](#91-the-test-bench)).
 
 ## 7. Reset and loading
 
@@ -360,14 +420,35 @@ the build carries on.
 the whole console, built by Verilator:
 
 ```
-console_tb <program.bin> [-c max-cycles] [-s seed] [-b bad-accesses] [-x exit-code]
+console_tb <program.bin> [-c cycles] [-s seed] [-b bad] [-x code] [-i input.log]
+           [-n frames] [-f frames-out] [-w words-out] [-o out-prefix] [--timed period]
 ```
 
 It resets the console the way [7](#7-reset-and-loading) describes, loads
 the program through the loader port, raises `run`, and clocks until the
-program writes `EXIT`. Debug text goes to the terminal. A run passes if
-the exit code is the expected one (`-x`, default 0) and the number of bad
-accesses is too (`-b`, default 0). It fails at the cycle limit.
+program writes `EXIT` (or, with `-n`, until the GPU has shown that many
+frames). Debug text goes to the terminal. The buttons come from an input
+log (`-i`), whose seed also goes into `SEED` unless `-s` says otherwise.
+
+**Checking the GPU as it goes.** Just before each clock edge, the bench
+looks at what crosses between the CPU and the GPU at that edge: a word the
+GPU takes from `GPU_CMD` is also given to the C reference model, and a word
+the CPU takes from `GPU_READ` is checked against the model's. The checking
+code is shared with M2's GPU bench, in
+[`hw/gpu/tb/gpu_check.h`](../hw/gpu/tb/gpu_check.h). Then:
+
+- each time the GPU shows a frame, its display buffer and palette are
+  compared with the model's copy from the same `FLIP` (the CPU may already
+  have sent the model the next frame's words, so the model keeps a copy at
+  each `FLIP`);
+- at each frame tick in fast mode the GPU is idle, so everything is
+  compared, all 64 KB of VRAM included;
+- at the end, once the GPU is idle, everything again.
+
+A run passes if all of those match, the exit code is the expected one
+(`-x`, default 0), the number of bad accesses is too (`-b`, default 0), and
+the GPU's idle flag never dropped without a new command word
+([6.2](#62-frame-timing-and-buttons)). It fails at the cycle limit.
 
 The bench knows nothing about the CPU's insides: like the loader on the
 board, it only uses the console's ports. Unlike R7's bench, which played
@@ -385,9 +466,20 @@ Each returns its number of failed checks, and prints what failed.
 | `console_fpu` | R7's 10 000 divisions and 10 000 square roots: the hash must be the PC's |
 | `console_regs` | `SEED`, `CYCLES`, debug text, and eight deliberate bad accesses, each counted (`-b 8`) |
 | `console_trap` | A jump outside program RAM: the fetches are bad accesses and return 0, an illegal instruction, so the program ends with `0xE000_0002` (`-x`). The core has already asked for 3 words there before the first one traps, because of its prefetch buffer (`-b 3`) |
+| `console_gpu_flood` | 2 000 rectangles (8 000 words) as fast as the CPU can send them, in four frames. The FIFO fills (the program sees it full after most rectangles) and every word still arrives, in order |
+| `console_gpu_read` | 4 096 bytes written to VRAM and read back, the longest one read; then reads of 1, 3 and 5 bytes at odd addresses. The CPU reads as soon as it asks, so `GPU_READ` waits |
+| `console_frame_fast` | Fast mode: `FRAME_WAIT` returns each new frame number, `BUTTONS` holds the log's byte for it, the tick waits for a busy GPU, and comes quickly when it is idle |
+| `console_frame_timed` | Timed mode with a 5 000-cycle period: exactly 5 000 cycles between ticks, and the same buttons |
 
-Run them with `ctest --preset debug -L console`. Together they take about 2
-seconds; the console simulates about 400 000 to 550 000 cycles a second.
+`console_frame_fast` and `console_frame_timed` run the same program; the
+seed tells it which mode to expect (0 for fast, otherwise the period).
+Their input log is
+[`hw/console/tests/buttons.log`](../hw/console/tests/buttons.log), 64
+frames of made-up buttons.
+
+Run them with `ctest --preset debug -L console`. Together they take about 6
+seconds; the console simulates about 350 000 to 550 000 cycles a second
+(less with the GPU busy).
 
 ### 9.3 Breaking it on purpose
 
@@ -411,6 +503,27 @@ and the tests were run:
 The two address-bit bugs got through at first: the RAM test wrote and read
 back through the same wrong address, so it saw its own data. The
 address-line check was added for them.
+
+P2's registers, the same way:
+
+| Bug | Caught by |
+|---|---|
+| `GPU_CMD` takes a word even when the FIFO is full | `console_gpu_flood` (words lost) |
+| `GPU_READ` gives a word even when there is none | `console_gpu_read` |
+| A fast tick does not wait for the GPU | `console_frame_fast` |
+| `BUTTONS` reads the wires instead of the latched copy | both frame tests |
+| `FRAME_WAIT` returns the old frame number | both frame tests |
+| The timed period one cycle too long | `console_frame_timed` |
+| `GPU_STATUS` bits 1 and 2 swapped | `console_gpu_read` |
+| `GPU_READ` does not pop the word | `console_gpu_read` |
+| The GPU's idle flag blinks high as it takes a word | every GPU test (the idle check) |
+
+One change came out of this. The first version of fast mode waited for the
+GPU to be idle two cycles in a row, in case its idle flag could blink high
+for a cycle. Removing that guard broke no test, so instead of keeping a
+guard nothing justified, the bench now checks the flag never blinks, and
+the guard is gone. The last row shows that check catching a blink put in
+on purpose.
 
 ## Appendix A. Glossary
 
@@ -444,6 +557,8 @@ address-line check was added for them.
 | `hw/console/rtl/pf8_ram2p.sv` | The two-port RAM (simulation body) |
 | `hw/console/rtl/cv32e40p_fp_wrapper.sv` | Our copy of CV32E40P's FPU wrapper, one line changed |
 | `hw/console/tb/console_tb.cpp` | The test bench |
+| `hw/gpu/tb/gpu_check.h` | Checking the GPU against the reference model; shared with M2's bench |
+| `hw/console/tests/buttons.log` | Made-up buttons for the frame tests |
 | `hw/console/tests/sw/*.c` | Test programs |
 | `hw/console/CMakeLists.txt` | Builds the bench from CV32E40P's file list and ours |
 | `sdk/console/crt0.S`, `link.ld`, `mem.c`, `pf8_console.h` | The RISC-V side of the SDK |

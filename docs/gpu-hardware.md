@@ -1332,6 +1332,7 @@ At 100 MHz the game's busiest frame uses 13.6% of the frame time
 | [`hw/gpu/core/gpu.py`](../hw/gpu/core/gpu.py) | The Calyx core ([section 6](#6-the-core-part-by-part)) |
 | [`hw/gpu/core/pf8cmd.py`](../hw/gpu/core/pf8cmd.py) | Reads opcodes and constants from `pf8g_cmd.h` |
 | [`hw/gpu/tb/gpu_tb.cpp`](../hw/gpu/tb/gpu_tb.cpp) | The lockstep test bench ([7.2](#72-the-lockstep-test-bench)) |
+| [`hw/gpu/tb/gpu_check.h`](../hw/gpu/tb/gpu_check.h) | Its comparisons with the reference model, shared since M3 with the console's bench ([console guide, 9.1](console-hardware.md#91-the-test-bench)) |
 | [`hw/gpu/tests/traces.c`](../hw/gpu/tests/traces.c) | Writes the test traces ([7.1](#71-traces)) |
 | [`hw/gpu/CMakeLists.txt`](../hw/gpu/CMakeLists.txt) | Build steps and tests |
 | [`hw/gpu/fpga/build.sh`](../hw/gpu/fpga/build.sh), [`build.tcl`](../hw/gpu/fpga/build.tcl) | The Vivado build check ([section 8](#8-on-the-fpga)) |

@@ -1,5 +1,6 @@
 // The console's registers at 0x1000_0000 (docs/console-hardware.md,
-// "Registers"; the table is in docs/planning/milestone3.md, section 4.3).
+// "Registers"; the table is in docs/planning/milestone3.md, section 4.3),
+// with the frame timer and the button latch.
 //
 // Registers are whole 32-bit words; use 32-bit loads and stores (a byte
 // store writes the whole register with whatever is on the other lanes).
@@ -9,6 +10,9 @@
 //
 // Requests come from pf8_bus. A request is accepted when io_req and io_gnt
 // are both high; for a read, io_rdata holds the answer from the next cycle.
+// Three registers make the core wait by holding io_gnt low: GPU_CMD while
+// the GPU's command FIFO is full, GPU_READ while its read-back FIFO is
+// empty, and FRAME_WAIT until the next frame tick.
 module pf8_mmio (
     input  logic        clk,
     input  logic        rst_n,
@@ -24,6 +28,27 @@ module pf8_mmio (
     input  logic        i_bad,
     input  logic        d_bad,
 
+    // The GPU (pf8_gpu.sv).
+    output logic        gpu_cmd_push,
+    output logic [31:0] gpu_cmd_data,
+    input  logic        gpu_cmd_full,
+    output logic        gpu_rb_pop,
+    input  logic [31:0] gpu_rb_data,
+    input  logic        gpu_rb_empty,
+    input  logic        gpu_idle,
+    input  logic [31:0] gpu_flips,
+
+    // Frame timing. frame_fast high: a tick as soon as the core waits in
+    // FRAME_WAIT and the GPU is idle (simulation). Low: a tick every
+    // frame_period cycles (1 666 667 is 60 per second at 100 MHz).
+    input  logic        frame_fast,
+    input  logic [31:0] frame_period,
+    output logic [31:0] frame,          // ticks since reset
+
+    // Buttons from outside: player 0 in bits 7:0, player 1 in 15:8.
+    // Copied into BUTTONS at each tick.
+    input  logic [15:0] buttons,
+
     // Set by the loader.
     input  logic [31:0] seed,
 
@@ -35,23 +60,48 @@ module pf8_mmio (
     output logic [31:0] bad_access
 );
     // Register numbers: byte offset / 4.
+    localparam logic [3:0] R_GPU_CMD    = 4'h0;   // 0x00 write, waits while the FIFO is full
+    localparam logic [3:0] R_GPU_READ   = 4'h1;   // 0x04 read, waits while there is no word
+    localparam logic [3:0] R_GPU_STATUS = 4'h2;   // 0x08 read
+    localparam logic [3:0] R_GPU_FLIPS  = 4'h3;   // 0x0C read
+    localparam logic [3:0] R_BUTTONS    = 4'h4;   // 0x10 read
+    localparam logic [3:0] R_FRAME      = 4'h5;   // 0x14 read
+    localparam logic [3:0] R_FRAME_WAIT = 4'h6;   // 0x18 read, waits for the next tick
     localparam logic [3:0] R_SEED       = 4'h7;   // 0x1C read
     localparam logic [3:0] R_CYCLES     = 4'h8;   // 0x20 read
     localparam logic [3:0] R_DEBUG_CHAR = 4'h9;   // 0x24 write
     localparam logic [3:0] R_EXIT       = 4'hA;   // 0x28 write
     localparam logic [3:0] R_BAD_ACCESS = 4'hB;   // 0x2C read
 
-    logic [31:0] cycles;
+    logic [31:0] cycles, timer;
+    logic [15:0] buttons_q;
 
-    // Is this request a real register, and what does a read return?
-    logic        ok;
+    // ---- the frame tick --------------------------------------------------------------
+    // In fast mode the GPU's idle flag must mean it has finished: it never
+    // goes high and then low again without a new command word (the test
+    // bench checks that on every cycle).
+    logic waiting, tick;
+    assign waiting = io_req && !io_we && io_reg == R_FRAME_WAIT;
+    assign tick = frame_fast ? waiting && gpu_idle
+                             : timer == frame_period - 32'd1;
+
+    // ---- is this request a real register; what does a read return; may it go now? ----
+    logic        ok, ready;
     logic [31:0] value;
     always_comb begin
         ok    = 1'b0;
+        ready = 1'b1;
         value = 32'h0;
         case (io_reg)
-            R_SEED:       begin ok = !io_we; value = seed;       end
-            R_CYCLES:     begin ok = !io_we; value = cycles;     end
+            R_GPU_CMD:    begin ok = io_we;  ready = !gpu_cmd_full; end
+            R_GPU_READ:   begin ok = !io_we; ready = !gpu_rb_empty; value = gpu_rb_data; end
+            R_GPU_STATUS: begin ok = !io_we; value = {29'h0, gpu_rb_empty, gpu_cmd_full, gpu_idle}; end
+            R_GPU_FLIPS:  begin ok = !io_we; value = gpu_flips; end
+            R_BUTTONS:    begin ok = !io_we; value = {16'h0, buttons_q}; end
+            R_FRAME:      begin ok = !io_we; value = frame; end
+            R_FRAME_WAIT: begin ok = !io_we; ready = tick; value = frame + 32'd1; end
+            R_SEED:       begin ok = !io_we; value = seed; end
+            R_CYCLES:     begin ok = !io_we; value = cycles; end
             R_BAD_ACCESS: begin ok = !io_we; value = bad_access; end
             R_DEBUG_CHAR: ok = io_we;
             R_EXIT:       ok = io_we;
@@ -59,16 +109,24 @@ module pf8_mmio (
         endcase
     end
 
-    assign io_gnt = 1'b1;
+    // A bad access never waits.
+    assign io_gnt = !ok || ready;
 
     logic accept, io_bad;
     assign accept = io_req && io_gnt;
     assign io_bad = accept && !ok;
 
+    assign gpu_cmd_push = accept && ok && io_reg == R_GPU_CMD;
+    assign gpu_cmd_data = io_wdata;
+    assign gpu_rb_pop   = accept && ok && io_reg == R_GPU_READ;
+
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             io_rdata    <= 32'h0;
             cycles      <= 32'h0;
+            timer       <= 32'h0;
+            frame       <= 32'h0;
+            buttons_q   <= 16'h0;
             bad_access  <= 32'h0;
             debug_valid <= 1'b0;
             debug_char  <= 8'h0;
@@ -76,6 +134,11 @@ module pf8_mmio (
             exit_code   <= 32'h0;
         end else begin
             cycles      <= cycles + 32'd1;
+            timer       <= tick || frame_fast ? 32'h0 : timer + 32'd1;
+            if (tick) begin
+                frame     <= frame + 32'd1;
+                buttons_q <= buttons;
+            end
             bad_access  <= bad_access + {31'h0, i_bad} + {31'h0, d_bad} + {31'h0, io_bad};
             debug_valid <= accept && ok && io_reg == R_DEBUG_CHAR;
             exit_valid  <= accept && ok && io_reg == R_EXIT;

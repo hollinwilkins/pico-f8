@@ -5,7 +5,7 @@
 # docs/planning/milestone3.md, section 4.
 include(Calyx)
 include(RiscV)
-if (NOT VERILATOR OR NOT PF8_RISCV_OK)
+if (NOT PF8_CALYX_OK OR NOT PF8_RISCV_OK OR NOT PF8_GPU_CORE_SV)
     return()
 endif()
 
@@ -26,16 +26,24 @@ set(core_flist "${CMAKE_CURRENT_BINARY_DIR}/cv32e40p.f")
 file(WRITE "${core_flist}" "${flist}")
 string(REGEX MATCHALL "[^\n]+\\.s?v" core_files "${flist}")
 
+set(gpu_dir "${PROJECT_SOURCE_DIR}/hw/gpu")
 verilate_tb(console_tb TOP pf8_console
     SOURCES "${core_dir}/bhv/cv32e40p_sim_clock_gate.sv"
+            "${gpu_dir}/rtl/pf8_fifo.sv"
+            "${gpu_dir}/rtl/pf8_ram.sv"
+            "${gpu_dir}/rtl/pf8_gpu.sv"
+            "${PF8_GPU_CORE_SV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_ram2p.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_bus.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_mmio.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_console.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/tb/console_tb.cpp"
+    INCLUDES "${PROJECT_SOURCE_DIR}/refmodel" "${PROJECT_SOURCE_DIR}/sdk/include" "${gpu_dir}/tb"
+    LIBS pf8_refmodel
     ARGS -f "${core_flist}"
          # CV32E40P's code trips these style warnings; they are not errors.
          -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-UNOPTFLAT -Wno-BLKANDNBLK
-    DEPENDS ${core_files})
+    DEPENDS ${core_files} "${gpu_dir}/tb/gpu_check.h")
+add_dependencies(console_tb gpu_core_sv)   # the GPU's Calyx core is generated in hw/gpu
 
 add_subdirectory(tests)

@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed and reviewed; P1 done, waiting for the owner's check-in. The check-in
+Status: designed and reviewed; P1 and P2 done, waiting for the owner's check-in. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -100,7 +100,7 @@ written, and a check-in.
 | Phase | Status | Where |
 |---|---|---|
 | P1 the CPU, its RAM and the loader | Done: 4 tests pass; 10 hardware mutations caught | `hw/console/`, `sdk/console/`, `cmake/RiscV.cmake` |
-| P2 the GPU and frame timing | Not started | `hw/console/` |
+| P2 the GPU and frame timing | Done: 8 tests pass; 9 more hardware mutations caught | `hw/console/`, `hw/gpu/tb/gpu_check.h` |
 | P3 the SDK on RISC-V and the game | Not started | `sdk/console/`, `cmake/` |
 | P4 `.pf8` carts | Not started | `sdk/`, `tools/`, `hw/console/` |
 | P5 the whole game | Not started | `hw/console/tests/` |
@@ -142,6 +142,14 @@ was added ([guide, 9.3](../console-hardware.md#93-breaking-it-on-purpose)).
 - Test programs: a flood of commands that fills the FIFO, a `VRAM_READ`
   round trip, and the frame timer in both modes.
 - Guide: registers, waiting, and frame timing.
+
+Done. The flood test sends 2 000 rectangles rather than 10 000 commands:
+the FIFO fills just as well, in 3 seconds instead of 39. The comparison
+code moved from `gpu_tb.cpp` to `hw/gpu/tb/gpu_check.h`, shared by both
+benches. Fast mode first waited for two idle cycles in a row; no test
+needed that, so the bench now checks instead that the GPU's idle flag never
+drops without a new word, and the guard is gone
+([guide, 9.3](../console-hardware.md#93-breaking-it-on-purpose)).
 
 ### 3.3 P3: the SDK on RISC-V and the game
 

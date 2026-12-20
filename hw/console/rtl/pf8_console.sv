@@ -1,5 +1,5 @@
-// The pico-f8 console: CV32E40P, program RAM, the cart buffer, the bus and
-// the registers, on one clock (docs/console-hardware.md; the design is in
+// The pico-f8 console: CV32E40P, program RAM, the cart buffer, the bus, the
+// registers and the GPU, on one clock (docs/console-hardware.md; the design is in
 // docs/planning/milestone3.md, section 4).
 //
 // Loading. Whatever loads the game (the test bench now, the PS from M5)
@@ -25,6 +25,27 @@ module pf8_console (
     input  logic [31:0] load_data,
     input  logic [31:0] seed,
     input  logic [31:0] boot_addr,
+
+    // Frame timing (pf8_mmio.sv): fast mode for simulation, or a tick every
+    // frame_period cycles. The FPGA ties these to timed mode at 60 per second.
+    input  logic        frame_fast,
+    input  logic [31:0] frame_period,
+    output logic [31:0] frame,
+
+    // Buttons: player 0 in bits 7:0, player 1 in 15:8.
+    input  logic [15:0] buttons,
+
+    // The GPU, as the test bench watches it: each word it takes from the CPU,
+    // each read-back word the CPU takes, and its status. disp_pal is the
+    // finished frame's palette, for scanout in M4.
+    output logic        gpu_cmd_push,
+    output logic [31:0] gpu_cmd_data,
+    output logic        gpu_rb_pop,
+    output logic [31:0] gpu_rb_data,
+    output logic        gpu_idle,
+    output logic [31:0] gpu_flips,
+    output logic [31:0] gpu_errors,
+    output logic [63:0] disp_pal,
 
     // Debug text, test exit and bad-access count (registers 0x24, 0x28, 0x2C).
     output logic        debug_valid,
@@ -95,9 +116,20 @@ module pf8_console (
         .b_en(cart_en), .b_we(4'b0), .b_addr(cart_addr), .b_wdata(32'h0), .b_rdata(cart_rdata));
 
     // ---- registers --------------------------------------------------------------------
+    logic gpu_cmd_full, gpu_rb_empty;
     pf8_mmio mmio (
         .clk, .rst_n,
         .io_req, .io_we, .io_reg, .io_wdata, .io_gnt, .io_rdata,
-        .i_bad, .d_bad, .seed,
+        .i_bad, .d_bad,
+        .gpu_cmd_push, .gpu_cmd_data, .gpu_cmd_full,
+        .gpu_rb_pop, .gpu_rb_data, .gpu_rb_empty, .gpu_idle, .gpu_flips,
+        .frame_fast, .frame_period, .frame, .buttons, .seed,
         .debug_valid, .debug_char, .exit_valid, .exit_code, .bad_access);
+
+    // ---- the GPU, unchanged from M2 ------------------------------------------------------
+    pf8_gpu gpu (
+        .clk, .reset(!rst_n),
+        .cmd_push(gpu_cmd_push), .cmd_data(gpu_cmd_data), .cmd_full(gpu_cmd_full),
+        .rb_pop(gpu_rb_pop), .rb_data(gpu_rb_data), .rb_empty(gpu_rb_empty),
+        .idle(gpu_idle), .flips(gpu_flips), .errors(gpu_errors), .disp_pal);
 endmodule
