@@ -34,6 +34,13 @@ frames as the desktop run.
   `-ffp-contract=off`.
 - The `.pf8` format is drafted in the
   [architecture draft](../architecture.md#cart-format-pf8--proposed).
+- *From user*, at the check-in after M2:
+  - The sprite sheet, map and flags travel as sections of the `.pf8` cart;
+    the SDK uploads them to the GPU at start-up.
+  - When the GPU's command FIFO is full, the CPU's store waits in hardware
+    until there is room; the SDK just writes.
+  - Research doc R7 comes before the design
+    ([section 5](#5-investigations-carried-in)).
 
 ## 3. Phases (outline)
 
@@ -73,18 +80,37 @@ came before M2's. It answers:
 | ID | Investigation | Why it matters |
 |---|---|---|
 | M3-I1 | Why divide and square root hang in Verilator ([R3-I1](../research/r3-riscv-core.md#8-not-yet-answered)): a newer Verilator, `--timing`, the unit's own tests | Until fixed, games use software divide and square root (slower, 2 KB more code) |
-| M3-I2 | CV32E40P's data port held waiting (`gnt` low) on a store to a full FIFO: does the core simply wait? | Decides how the SDK sends words when the GPU is behind ([M3-Q3](#6-open-questions)) |
+| M3-I2 | CV32E40P's data port held waiting (`gnt` low) on a store to a full FIFO: does the core simply wait? | Confirms the owner's choice that a store to a full FIFO waits in hardware ([section 2](#2-decisions-this-milestone-starts-from)) |
 | M3-I3 | Start-up code, linker script and C library for a bare-metal game (newlib nano or picolibc) | The RISC-V side of the SDK |
 | M3-I4 | Simulation speed of CV32E40P plus the M2 GPU, in frames per second | How long a replay test can be on every build |
-| M3-I5 | Program RAM the game needs, stack included ([R3-I3](../research/r3-riscv-core.md#8-not-yet-answered)) | Sizes program RAM ([M3-Q2](#6-open-questions)) |
+| M3-I5 | Program RAM the game needs, stack included ([R3-I3](../research/r3-riscv-core.md#8-not-yet-answered)) | Sizes program RAM ([M3-Q1](#6-open-questions)) |
+| M3-I6 | Program RAM and cart buffer in UltraRAM: does Vivado build it, and does it answer in one cycle at 100 MHz? | UltraRAM is otherwise unused ([M3-Q1](#6-open-questions)) |
 
 ## 6. Open questions
 
-Raised at the check-in after M2 (*from Claude*); waiting for the owner.
+Raised at the check-in after M2 (*from Claude*). M3-Q1, M3-Q3 and M3-Q4
+are answered ([section 2](#2-decisions-this-milestone-starts-from)); the
+one left is renumbered M3-Q1.
 
-| ID | Question | Options (first is recommended) |
+**M3-Q1: how big may a cart and program RAM be?**
+
+- *Program RAM* holds the game's code, data, stack and heap. The cart
+  *buffer* holds the whole `.pf8` file, read-only, so the SDK can read
+  asset sections at start-up and on `pf8_reload`.
+- *Measured:* the game needs about 23 KB of each. A PICO-8 cart's data
+  alone is about 17 KB, and compiled C is larger than PICO-8's
+  token-limited Lua, so a bigger game could need several times this.
+- *Cost:* only on-chip memory. The chip has 144 block RAM tiles (4.5 KB)
+  and 64 UltraRAM blocks (36 KB). The GPU uses 18 block RAM tiles; video
+  output and sound will want more block RAM later. Nothing uses UltraRAM.
+  UltraRAM can't be filled by the bitstream, but program RAM and the cart
+  buffer are filled by the PS anyway ([M3-I6](#5-investigations-carried-in)).
+- *Limits:* raising a limit later is easy (one parameter and the linker
+  script); lowering it breaks games that grew into it. PICO-8 keeps its
+  limits small on purpose, to shape its games.
+
+| Option | Program RAM, cart buffer | Uses |
 |---|---|---|
-| M3-Q1 | Where do the game's sprite sheet, map and flags live on the console? | A: as sections of the `.pf8` cart, uploaded by the SDK at start-up, as the [architecture draft](../architecture.md#cart-format-pf8--proposed) says. B: linked into the program as in M1; the cart holds code only |
-| M3-Q2 | How big may a cart and program RAM be? | A: 64 KB each (the game needs 23 KB; 32 block RAMs, 22% of the chip). B: 128 KB each (64 block RAMs, 44%). C: 32 KB each (tight: no room to grow) |
-| M3-Q3 | What happens when the game sends a word and the GPU's command FIFO is full? | A: the store waits in hardware until there is room; the SDK just writes. B: the SDK reads a status register and waits in software |
-| M3-Q4 | Research before the design? | A: R7 as above, then the M3 design for review. B: design now, investigate during the phases |
+| A (recommended) | 128 KB each, in UltraRAM | 8 of 64 UltraRAMs; no block RAM |
+| B | 64 KB each, in UltraRAM: a deliberate, PICO-8-like limit | 4 UltraRAMs |
+| C | 64 KB each, in block RAM | 32 tiles, 22% of block RAM |
