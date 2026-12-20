@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="960" height="420" fill="#fff"/>
+<text x="15" y="24" font-size="15" font-weight="bold">M5: the board design with the console</text>
+<rect x="10" y="34" width="940" height="88" rx="10" fill="#f4f8ff" stroke="#9bb5e0"/>
+<text x="20" y="52" fill="#2b5fb3" font-weight="bold">PS</text>
+<rect x="10" y="130" width="940" height="280" rx="10" fill="#f6fbf2" stroke="#a9cf95"/>
+<text x="20" y="150" fill="#3d7a26" font-weight="bold">PL</text>
+<!-- PS boxes -->
+<rect x="40" y="60" width="150" height="45" rx="6" fill="#fff" stroke="#555"/>
+<text x="115" y="88" text-anchor="middle">keyboard (evdev)</text>
+<rect x="230" y="55" width="170" height="55" rx="6" fill="#d9e6fb" stroke="#555"/>
+<text x="315" y="78" text-anchor="middle">pf8-run</text>
+<text x="315" y="96" text-anchor="middle" font-size="12" fill="#444">console daemon · new</text>
+<rect x="450" y="55" width="150" height="55" rx="6" fill="#d9e6fb" stroke="#555"/>
+<text x="525" y="78" text-anchor="middle">pf8-play</text>
+<text x="525" y="96" text-anchor="middle" font-size="12" fill="#444">from M4</text>
+<rect x="790" y="55" width="140" height="55" rx="6" fill="#d9e6fb" stroke="#555"/>
+<text x="860" y="78" text-anchor="middle">DisplayPort</text>
+<text x="860" y="96" text-anchor="middle" font-size="12" fill="#444">to HDMI</text>
+<path d="M190,82 H228" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<!-- PL boxes -->
+<rect x="30" y="170" width="170" height="160" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="115" y="240" text-anchor="middle">board registers</text>
+<text x="115" y="258" text-anchor="middle" font-size="12" fill="#444">AXI4-Lite · M4 + new</text>
+<rect x="260" y="180" width="190" height="60" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="355" y="205" text-anchor="middle">CPU + RAMs</text>
+<text x="355" y="223" text-anchor="middle" font-size="12" fill="#444">pf8_console, from M3</text>
+<rect x="500" y="260" width="110" height="55" rx="6" fill="#fff6d6" stroke="#555"/>
+<text x="555" y="283" text-anchor="middle">GPU input</text>
+<text x="555" y="301" text-anchor="middle" font-size="12" fill="#444">CPU or PS</text>
+<rect x="650" y="260" width="100" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="700" y="292" text-anchor="middle">GPU</text>
+<rect x="790" y="260" width="140" height="55" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="860" y="283" text-anchor="middle">display buffer</text>
+<text x="860" y="301" text-anchor="middle" font-size="12" fill="#444">from M4</text>
+<rect x="790" y="340" width="140" height="50" rx="6" fill="#dff0d4" stroke="#555"/>
+<text x="860" y="370" text-anchor="middle">scanout</text>
+<!-- PS to registers -->
+<path d="M300,110 V145 H100 V168" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M525,110 V155 H150 V168" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<!-- registers and console -->
+<path d="M200,195 H258" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="229" y="189" text-anchor="middle" font-size="11" fill="#444">load</text>
+<path d="M258,225 H202" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="229" y="242" text-anchor="middle" font-size="11" fill="#444">text</text>
+<!-- to the GPU input -->
+<path d="M450,210 H475 V275 H498" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="480" y="252" font-size="11" fill="#444">game</text>
+<path d="M200,300 H498" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="350" y="292" text-anchor="middle" font-size="11" fill="#444">words from pf8-play</text>
+<path d="M610,287 H648" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M750,287 H788" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M860,315 V338" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M930,365 H942 V82 H932" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<!-- the frame tick -->
+<path d="M860,258 V162 H355 V178" fill="none" stroke="#2b7a3d" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="610" y="176" text-anchor="middle" font-size="11" fill="#2b7a3d">video frame tick</text>
+</svg>

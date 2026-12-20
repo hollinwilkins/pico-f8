@@ -1,9 +1,9 @@
 # pico-f8 plan: overview of the first version
 
 Status: M1–M4 are done: on the board, the GPU's frames reach HDMI and the
-recorded game plays at 60 fps ([milestone4.md](milestone4.md)). M5 and M6
-are outlines only and will be designed at the check-in before each one
-starts.
+recorded game plays at 60 fps ([milestone4.md](milestone4.md)). M5 is
+designed and agreed, and being built ([milestone5.md](milestone5.md)); M6
+is an outline only and will be designed at the check-in before it starts.
 
 **Provenance and status labels used in this plan**
 
