@@ -71,8 +71,8 @@
 <!-- display buffer spans the boundary -->
 <rect x="610" y="330" width="180" height="70" rx="6" fill="#fff6e0" stroke="#b37a00" stroke-width="1.5"/>
 <text x="700" y="354" text-anchor="middle" font-weight="bold">display buffer</text>
-<text x="700" y="374" text-anchor="middle" font-size="12">two clocks; two banks</text>
-<text x="700" y="390" text-anchor="middle" font-size="12">if M4-Q1 is B</text>
+<text x="700" y="374" text-anchor="middle" font-size="12">two clocks, two banks,</text>
+<text x="700" y="390" text-anchor="middle" font-size="12">swapped in blanking</text>
 <line x1="650" y1="295" x2="650" y2="326" stroke="#333" marker-end="url(#a)"/>
 <text x="644" y="316" text-anchor="end" font-size="12">FLIP writes</text>
 

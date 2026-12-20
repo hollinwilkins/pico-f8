@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440" font-family="sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="1000" height="440" fill="#fff"/>
+
+<!-- lanes -->
+<rect x="20" y="20" width="960" height="150" rx="8" fill="#f2fbf3" stroke="#93c79a"/>
+<text x="32" y="42" font-size="12" fill="#2e7d32">pixel clock side (scanout)</text>
+<rect x="20" y="270" width="960" height="150" rx="8" fill="#f4f8ff" stroke="#9bb5e0"/>
+<text x="32" y="292" font-size="12" fill="#2b5fb3">GPU clock side (100 MHz)</text>
+
+<!-- step 1 -->
+<rect x="40" y="60" width="200" height="90" rx="6" fill="#fff" stroke="#333"/>
+<text x="140" y="82" text-anchor="middle" font-weight="bold">1. picture read</text>
+<text x="140" y="102" text-anchor="middle" font-size="12">at line 680, frame_end:</text>
+<text x="140" y="120" text-anchor="middle" font-size="12">flip the req wire</text>
+<text x="140" y="138" text-anchor="middle" font-size="12" fill="#666">(0→1 or 1→0)</text>
+
+<!-- req crossing -->
+<path d="M240,105 L300,105 L300,320 L336,320" fill="none" stroke="#333" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="262" y="196" width="76" height="46" rx="4" fill="#fff6e0" stroke="#b37a00"/>
+<text x="300" y="215" text-anchor="middle" font-size="12">2 flip-</text>
+<text x="300" y="231" text-anchor="middle" font-size="12">flops</text>
+<text x="310" y="188" font-size="12">req</text>
+
+<!-- step 2 -->
+<rect x="340" y="290" width="300" height="110" rx="6" fill="#fff" stroke="#333"/>
+<text x="490" y="312" text-anchor="middle" font-weight="bold">2. req changed: decide</text>
+<text x="355" y="334" font-size="12">a frame finished since the last swap,</text>
+<text x="355" y="352" font-size="12">and no copy under way? then</text>
+<text x="355" y="370" font-size="12">front ← other bank, front_pal ← pal,</text>
+<text x="355" y="388" font-size="12">shown ← flips. Either way: flip ack</text>
+
+<!-- ack crossing -->
+<path d="M640,345 L700,345 L700,105 L736,105" fill="none" stroke="#333" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="662" y="196" width="76" height="46" rx="4" fill="#fff6e0" stroke="#b37a00"/>
+<text x="700" y="215" text-anchor="middle" font-size="12">2 flip-</text>
+<text x="700" y="231" text-anchor="middle" font-size="12">flops</text>
+<text x="710" y="268" font-size="12">ack</text>
+
+<!-- step 3 -->
+<rect x="740" y="60" width="220" height="90" rx="6" fill="#fff" stroke="#333"/>
+<text x="850" y="82" text-anchor="middle" font-weight="bold">3. ack changed</text>
+<text x="850" y="102" text-anchor="middle" font-size="12">read front and front_pal:</text>
+<text x="850" y="120" text-anchor="middle" font-size="12">steady since before ack</text>
+<text x="850" y="138" text-anchor="middle" font-size="12">changed, so safe</text>
+
+<!-- data path -->
+<path d="M640,380 L850,380 L850,154" fill="none" stroke="#2b5fb3" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<text x="860" y="300" font-size="12" fill="#2b5fb3">front, front_pal</text>
+<text x="860" y="316" font-size="12" fill="#2b5fb3">(no flip-flops:</text>
+<text x="860" y="332" font-size="12" fill="#2b5fb3">steady by then)</text>
+
+<text x="500" y="196" text-anchor="middle" font-size="12" fill="#444">All of it takes a few clocks, in the 110 lines (2.4 ms)</text>
+<text x="500" y="214" text-anchor="middle" font-size="12" fill="#444">between the end of one picture and the start of the next.</text>
+</svg>

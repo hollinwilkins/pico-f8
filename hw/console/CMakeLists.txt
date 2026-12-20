@@ -38,6 +38,7 @@ verilate_tb(console_tb TOP pf8_console
     SOURCES "${gpu_dir}/rtl/pf8_fifo.sv"
             "${gpu_dir}/rtl/pf8_ram.sv"
             "${gpu_dir}/rtl/pf8_gpu.sv"
+            "${gpu_dir}/rtl/pf8_gpu_single.sv"
             "${PF8_GPU_CORE_SV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_ram2p.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_bus.sv"

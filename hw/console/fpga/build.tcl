@@ -29,7 +29,7 @@ set rtl  $root/hw/console/rtl
 set gpu  $root/hw/gpu/rtl
 lappend files $fpga/pf8_ram2p_xpm.sv \
     $rtl/pf8_bus.sv $rtl/pf8_mmio.sv $rtl/pf8_console.sv \
-    $gpu/pf8_fifo.sv $gpu/pf8_ram.sv $gpu/pf8_gpu.sv $core_sv
+    $gpu/pf8_fifo.sv $gpu/pf8_ram.sv $gpu/pf8_gpu.sv $gpu/pf8_gpu_single.sv $core_sv
 read_verilog -sv $files
 
 # "Out of context": the console as a block that will sit inside a larger

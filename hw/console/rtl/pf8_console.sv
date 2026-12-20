@@ -132,8 +132,8 @@ module pf8_console (
         .debug_valid, .debug_char, .exit_valid, .exit_code, .bad_access,
         .cpu_wait_gpu, .cpu_wait_frame);
 
-    // ---- the GPU, unchanged from M2 ------------------------------------------------------
-    pf8_gpu gpu (
+    // ---- the GPU, with its one-clock display buffer, as in M2 ---------------------------
+    pf8_gpu_single gpu (
         .clk, .reset(!rst_n),
         .cmd_push(gpu_cmd_push), .cmd_data(gpu_cmd_data), .cmd_full(gpu_cmd_full),
         .rb_pop(gpu_rb_pop), .rb_data(gpu_rb_data), .rb_empty(gpu_rb_empty),

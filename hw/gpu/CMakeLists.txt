@@ -11,10 +11,11 @@ calyx_to_sv("${core_sv}" "${CMAKE_CURRENT_SOURCE_DIR}/core/gpu.py"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/core/pf8cmd.py"
             "${PROJECT_SOURCE_DIR}/sdk/include/pf8g_cmd.h")
 
-verilate_tb(gpu_tb TOP pf8_gpu
+verilate_tb(gpu_tb TOP pf8_gpu_single
     SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_fifo.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_ram.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_gpu.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_gpu_single.sv"
             "${core_sv}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tb/gpu_tb.cpp"
     INCLUDES "${PROJECT_SOURCE_DIR}/refmodel" "${PROJECT_SOURCE_DIR}/sdk/include"
@@ -106,3 +107,6 @@ set_tests_properties(gpu_game_full PROPERTIES LABELS "gpu;long" TIMEOUT 1200)
 add_test(NAME gpu_vram_read_slow
     COMMAND "${gpu_tb_EXE}" "${trace_dir}/vram_read.trace" -r 40 -o "${CMAKE_CURRENT_BINARY_DIR}/fail_vram_read_slow")
 set_tests_properties(gpu_vram_read_slow PROPERTIES LABELS gpu)
+
+# The video path (hw/video) runs the same traces through the GPU and scanout.
+set(PF8_GPU_TRACE_DIR "${trace_dir}" PARENT_SCOPE)

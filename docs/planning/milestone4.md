@@ -1,6 +1,6 @@
 # Milestone 4: video on the board
 
-Status: designed, waiting for the owner's check-in before building.
+Status: designed and agreed at the check-in (2026-12-19); being built.
 Research [R8](../research/r8-video-on-the-board.md) came first; this
 design follows from it. Everything below is *from Claude, tentative*
 unless marked otherwise.
@@ -66,6 +66,13 @@ Done when:
   centred with black borders.
 - *From user:* the GPU is only a GPU. Scanout, the board's registers and
   the trace player are separate parts around it.
+- *From user*, at the check-in after R8:
+  - M4-Q1: two display buffers, swapped at vertical blank, so frames never
+    tear ([4.4](#44-the-display-buffer-between-two-clocks)).
+  - M4-Q2: the 720p kernel argument stays on the board permanently, and is
+    recorded in the board's setup notes.
+  - M4-Q3: the PS programs are in C, cross-compiled on `linux-dev` and
+    linked statically ([4.6](#46-the-ps-programs)).
 - *From research* ([R8](../research/r8-video-on-the-board.md)):
   - Option B works: Linux trains the link at 720p (kernel argument
     `video=DP-1:1280x720@60`), then ten register writes switch the
@@ -89,7 +96,7 @@ written, and a check-in.
 
 | Phase | Status | Where |
 |---|---|---|
-| P1 scanout in simulation | Not started | `hw/video/` |
+| P1 scanout in simulation | Done: 15 video tests pass; 17 bugs put in by hand all caught; the swap now waits for a copy (found by a test) | `hw/video/`, `hw/gpu/rtl/pf8_gpu_single.sv` |
 | P2 the board design | Not started | `hw/board/`, `ps/` |
 | P3 game frames on HDMI | Not started | `ps/`, `scripts/` |
 | P4 the whole game at 60 fps | Not started | `ps/`, `docs/` |
@@ -98,13 +105,24 @@ written, and a check-in.
 
 - `pf8_scanout.sv`: 720p timing, the 5× picture, palette and colours
   ([4.3](#43-scanout)).
-- The display buffer with a second port on the pixel clock, and its swap
-  at vertical blank, depending on M4-Q1
+- The display buffer with a second port on the pixel clock, two banks,
+  and the swap at vertical blank
   ([4.4](#44-the-display-buffer-between-two-clocks)).
 - A Verilator bench with two clocks that runs the GPU and scanout
   together, captures the video and checks it
   ([4.8](#48-testing-in-simulation)).
 - Guide: video timing, scanout, crossing between clocks.
+
+Done. *Measured:* all 15 video tests pass in about 80 seconds, with the
+42 earlier tests unchanged. The display buffer moved out of `pf8_gpu`
+into `pf8_gpu_single` (M2's buffer, for the GPU bench and the console) and
+`pf8_dispbuf` (the video path). In free-running tests about 50 `FLIP`s
+finished while the picture was being read, and every picture was still
+one whole frame. A test that aimed each `FLIP` at the moment of the swap
+found that skipping a swap during a copy could keep finished frames off
+the screen for ever; the swap now waits for the copy instead
+([guide, 6.3](../video-hardware.md#63-the-swap)). 17 bugs put in by hand
+are all caught ([guide, 7.4](../video-hardware.md#74-breaking-it-on-purpose)).
 
 ### 3.2 P2: the board design
 
@@ -117,7 +135,8 @@ written, and a check-in.
   ([4.6](#46-the-ps-programs)). Cross-compiled on `linux-dev`.
 - On the board: load the design, send a few hand-written commands (clear
   to a colour, draw a rectangle) with `pf8-video`, and see them on HDMI.
-- Guide: the board design, the registers, the PS programs.
+- Guide: the board design, the registers, the PS programs, and the
+  board's setup notes (the 720p kernel argument, M4-Q2).
 
 ### 3.3 P3: game frames on HDMI
 
@@ -225,18 +244,20 @@ What it does not settle is **when**. `FLIP` takes 0.25 ms to copy a
 frame; scanout spends 14 ms reading the picture, every 16.7 ms. If a
 `FLIP` lands while the picture is being read, the top of the screen shows
 the old frame and the bottom the new one, for one video frame: a
-**tear**. M4-Q1 decides whether to prevent it:
+**tear**. There were two ways to handle it:
 
 - **(A) One buffer, accept tears.** Simplest; 2 block RAMs, as today.
 - **(B) Two buffers, swap at vertical blank.** The GPU always writes the
   back buffer; scanout reads the front one. When scanout reaches the end
   of the picture (line 680), if the GPU has finished a `FLIP` since the
-  last swap and is not in the middle of another, the two swap, and the new
-  front buffer's palette is taken with it. 4 block RAMs instead of 2 (of
+  last swap, the two swap, and the new front buffer's palette is taken
+  with it. If a copy is under way just then, the swap waits for it to end
+  (0.25 ms, well inside the 2.4 ms of blank lines); found in P1, where
+  skipping the swap instead could keep finished frames off the screen. 4 block RAMs instead of 2 (of
   144), and a small handshake between the clocks. The GPU is unchanged: it
   still writes "the display buffer".
 
-*From Claude:* recommend (B). A game that scrolls would tear visibly with
+*From user* (M4-Q1): (B). A game that scrolls would tear visibly with
 (A), and (B) is cheap. The swap handshake is also where `disp_pal` crosses
 the clocks safely: it is copied on the 100 MHz side at the swap and held
 until the next one, so scanout never reads it while it changes.
@@ -254,7 +275,7 @@ as in R8.
 | 0x0C | `STATUS` | read | bit 0 pixel clock locked; bit 1 GPU idle; bit 2 a read-back word is waiting |
 | 0x10 | `VIDEO_FRAMES` | read | frames scanout has finished (counted at line 680) |
 | 0x14 | `GPU_FLIPS` | read | frames the GPU has finished |
-| 0x18 | `GPU_SHOWN` | read | the `GPU_FLIPS` number of the frame on screen (with M4-Q1 B) |
+| 0x18 | `GPU_SHOWN` | read | the `GPU_FLIPS` number of the frame on screen |
 | 0x1C | `GPU_ERRORS` | read | malformed commands the GPU skipped |
 | 0x20 | `GPU_FREE` | read | room in the command FIFO, in words (0–512) |
 | 0x24 | `GPU_CMD` | write | push one command word |
@@ -339,7 +360,7 @@ Tests:
   reference model's.
 - **Palette:** a trace that changes the display palette between frames;
   each frame shows its own palette.
-- **No tears** (with M4-Q1 B): a bench option makes the GPU `FLIP` at
+- **No tears:** a bench option makes the GPU `FLIP` at
   chosen lines; every captured picture must be one whole frame, and a new
   frame appears only after line 680.
 - **Clock ratios:** the same tests with the pixel clock a little faster
@@ -386,16 +407,5 @@ R2-I1, R2-I2 and R3-I2 by M2 and M3's FPGA builds.
 
 ## 6. Open questions
 
-- **M4-Q1: tears.** Keep one display buffer and accept a torn video frame
-  when a `FLIP` lands mid-picture (A), or two buffers swapped at vertical
-  blank (B)? *From Claude:* recommend B
-  ([4.4](#44-the-display-buffer-between-two-clocks)).
-- **M4-Q2: the 720p kernel argument.** It is on the board now
-  ([R8, Appendix B](../research/r8-video-on-the-board.md#appendix-b-changes-made-to-the-board)):
-  the Linux console is 1280×720 instead of 2560×1440. Keep it permanently,
-  and record it in the board's setup notes? *From Claude:* recommend yes;
-  Option B needs it, and it is undone with one line.
-- **M4-Q3: language for the PS programs.** C, cross-compiled and static
-  ([4.6](#46-the-ps-programs)), or something else? *From Claude:*
-  recommend C, like the rest of the project; they become the console
-  daemon in M5.
+None. M4-Q1 to M4-Q3 were answered at the check-in
+([2](#2-decisions-this-milestone-starts-from)).

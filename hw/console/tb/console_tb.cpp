@@ -184,7 +184,7 @@ int main(int argc, char **argv)
     feeder.keep_shown = true;
     auto view = [&] {
         GpuView v;
-        v.vram = [](int a) { return (uint8_t)t.rootp->pf8_console__DOT__gpu__DOT__vram__DOT__mem[a]; };
+        v.vram = [](int a) { return (uint8_t)t.rootp->pf8_console__DOT__gpu__DOT__gpu__DOT__vram__DOT__mem[a]; };
         v.display = [](int a) { return (uint8_t)t.rootp->pf8_console__DOT__gpu__DOT__display__DOT__mem[a]; };
         v.pal = t.disp_pal;
         v.flips = t.gpu_flips;

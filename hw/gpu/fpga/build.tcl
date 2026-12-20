@@ -1,6 +1,7 @@
 # FPGA build check for the GPU (milestone 2, P7): synthesise, place and
-# route pf8_gpu on its own for the KV260's chip at 100 MHz, and write the
-# size and timing reports. Run by hw/gpu/fpga/build.sh.
+# route the GPU on its own (pf8_gpu_single: with its display buffer) for
+# the KV260's chip at 100 MHz, and write the size and timing reports.
+# Run by hw/gpu/fpga/build.sh.
 #
 #   vivado -mode batch -source build.tcl -tclargs <gpu_core.sv> <rtl dir> <out dir>
 set core_sv [lindex $argv 0]
@@ -11,11 +12,11 @@ file mkdir $out
 # The KV260's chip: the K26 module's Zynq UltraScale+ (xck26), speed grade -2LV.
 set part xck26-sfvc784-2LV-c
 
-read_verilog -sv [list $rtl/pf8_fifo.sv $rtl/pf8_ram.sv $rtl/pf8_gpu.sv $core_sv]
+read_verilog -sv [list $rtl/pf8_fifo.sv $rtl/pf8_ram.sv $rtl/pf8_gpu.sv $rtl/pf8_gpu_single.sv $core_sv]
 
 # "Out of context": the GPU alone, as a block that will sit inside a larger
 # design later. Its ports become internal wires, not chip pins.
-synth_design -top pf8_gpu -part $part -mode out_of_context
+synth_design -top pf8_gpu_single -part $part -mode out_of_context
 
 # One clock, 10 ns = 100 MHz.
 create_clock -name clk -period 10.0 [get_ports clk]

@@ -1,5 +1,5 @@
 // Lockstep test bench for the GPU: sends a trace of command words to the
-// simulated hardware (pf8_gpu.sv, built by Verilator) and to the C reference
+// simulated hardware (pf8_gpu_single.sv, built by Verilator) and to the C reference
 // model at the same time, and checks after every FLIP that both agree.
 //
 //   gpu_tb <trace> [-n frames] [-o out-prefix] [-f frames-out] [-r cycles] [-v] [-b cycles]
@@ -32,8 +32,8 @@
 #include <string>
 #include <vector>
 
-#include "Vpf8_gpu.h"
-#include "Vpf8_gpu___024root.h"
+#include "Vpf8_gpu_single.h"
+#include "Vpf8_gpu_single___024root.h"
 #include "gpu_check.h"
 
 using gpu_check::GpuView;
@@ -44,7 +44,7 @@ static constexpr long kIdleTimeout = 20'000'000;  // cycles; ~0.2 s of GPU time 
 namespace {
 
 struct Bench {
-    Vpf8_gpu top;
+    Vpf8_gpu_single top;
     RefFeeder feeder;   // the reference model, fed the same words (gpu_check.h)
     long cycles = 0;
     long busy = 0;      // cycles with idle low
@@ -63,7 +63,7 @@ struct Bench {
         }
         top.clk = 0;
         top.eval();
-        if (top.rootp->pf8_gpu__DOT__rb_full) rb_full_cycles++;
+        if (top.rootp->pf8_gpu_single__DOT__gpu__DOT__rb_full) rb_full_cycles++;
         top.clk = 1;
         top.eval();
         cycles++;
@@ -109,8 +109,8 @@ struct Bench {
     GpuView view()
     {
         GpuView v;
-        v.vram = [this](int a) { return (uint8_t)top.rootp->pf8_gpu__DOT__vram__DOT__mem[a]; };
-        v.display = [this](int a) { return (uint8_t)top.rootp->pf8_gpu__DOT__display__DOT__mem[a]; };
+        v.vram = [this](int a) { return (uint8_t)top.rootp->pf8_gpu_single__DOT__gpu__DOT__vram__DOT__mem[a]; };
+        v.display = [this](int a) { return (uint8_t)top.rootp->pf8_gpu_single__DOT__display__DOT__mem[a]; };
         v.pal = top.disp_pal;
         v.flips = top.flips;
         v.errors = top.errors;
