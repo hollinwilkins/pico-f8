@@ -11,8 +11,10 @@ graphics processor written in Calyx. See
 Done so far: the first game, *hedgehog crossing*, runs on the desktop
 against a C model of the GPU (M1); the GPU in Calyx (M2) and the whole
 console with its RISC-V processor (M3) pass the same game in simulation;
-and on the KV260 the GPU's frames reach HDMI at 60 fps (M4). Next: the
-game playable on the board (M5).
+on the KV260 the GPU's frames reach HDMI at 60 fps (M4); and the game
+runs on the board's RISC-V processor in the FPGA, playable through the
+KVM's keyboard (M5, P1–P3). Next: long runs on the board (M5 P4), then
+sound (M6).
 
 ## Building
 
@@ -60,6 +62,15 @@ hw/board/build.sh fpga         # the bitstream (Vivado)
 hw/board/build.sh ps           # the programs for the board's Linux
 hw/board/build.sh install      # copy them to the board (ssh host "kv260")
 ```
+
+Then, on the board, play (arrows move, X starts, Esc ends):
+
+```sh
+sudo xmutil loadapp pf8        # once after each restart
+sudo pf8-run /usr/local/share/pf8/hedgehog.pf8
+```
+
+How it works: [docs/console-on-board.md](docs/console-on-board.md).
 
 ## Layout
 

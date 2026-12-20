@@ -1,9 +1,9 @@
-# The board design for the KV260 (milestone 4): the PS, the pixel clock,
-# the registers, the GPU, the display buffer and scanout, into a bitstream.
-# Run by hw/board/build.sh.
+# The board design for the KV260 (milestones 4 and 5): the PS, the pixel
+# clock, the registers, the console's CPU and RAMs, the GPU, the display
+# buffer and scanout, into a bitstream. Run by hw/board/build.sh.
 #
-#   vivado -mode batch -source build.tcl -tclargs <gpu_core.sv> <repo root> <out dir>
-lassign $argv core_sv root out
+#   vivado -mode batch -source build.tcl -tclargs <gpu_core.sv> <cv32e40p.f> <repo root> <out dir>
+lassign $argv core_sv flist root out
 file mkdir $out
 set part xck26-sfvc784-2LV-c
 create_project -in_memory -part $part
@@ -59,13 +59,29 @@ generate_target all $bd
 read_verilog [make_wrapper -files $bd -top]
 
 # ---- our modules, and the whole build ---------------------------------------
-set gpu   $root/hw/gpu/rtl
-set video $root/hw/video/rtl
-set board $root/hw/board/rtl
-read_verilog -sv [list $gpu/pf8_fifo.sv $gpu/pf8_ram.sv $gpu/pf8_gpu.sv $core_sv \
+# CV32E40P's files, from the list CMake made for the simulation (with our FPU
+# wrapper and clock gate), as the console's own FPGA check reads them.
+set files {}
+set incs {}
+foreach line [split [read [open $flist]] "\n"] {
+    set line [string trim $line]
+    if {$line eq "" || [string match "//*" $line]} continue
+    if {[string match "+incdir+*" $line]} { lappend incs [string range $line 8 end]; continue }
+    lappend files $line
+}
+set gpu     $root/hw/gpu/rtl
+set video   $root/hw/video/rtl
+set console $root/hw/console
+set board   $root/hw/board/rtl
+# The console's two-port RAM is pf8_ram2p_xpm.sv here, the UltraRAM body
+# (milestone 3, P6), instead of the simulation's pf8_ram2p.sv.
+lappend files $gpu/pf8_fifo.sv $gpu/pf8_ram.sv $gpu/pf8_gpu.sv $core_sv \
     $video/pf8_dispbuf.sv $video/pf8_scanout.sv \
-    $board/pf8_board_regs.sv $board/pf8_board_core.sv $board/pf8_board.sv]
-synth_design -top pf8_board -part $part
+    $console/fpga/pf8_ram2p_xpm.sv $console/rtl/pf8_bus.sv $console/rtl/pf8_mmio.sv \
+    $console/rtl/pf8_console_core.sv \
+    $board/pf8_board_regs.sv $board/pf8_board_core.sv $board/pf8_board.sv
+read_verilog -sv $files
+synth_design -top pf8_board -part $part -include_dirs $incs
 
 # pl_clk0: the PS block's own constraint says 96.97 MHz, the nearest its
 # settings can make to the 100 MHz asked for from the clock the block
@@ -85,6 +101,7 @@ route_design
 report_utilization -file $out/utilization.txt
 report_utilization -hierarchical -hierarchical_depth 3 -file $out/utilization_hier.txt
 report_timing_summary -file $out/timing.txt
+report_timing -max_paths 10 -file $out/worst_paths.txt
 report_clocks -file $out/clocks.txt
 report_ram_utilization -file $out/ram.txt
 puts "PF8: clocks"

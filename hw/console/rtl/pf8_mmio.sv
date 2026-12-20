@@ -39,11 +39,21 @@ module pf8_mmio (
     input  logic [31:0] gpu_flips,
 
     // Frame timing. frame_fast high: a tick as soon as the core waits in
-    // FRAME_WAIT and the GPU is idle (simulation). Low: a tick every
-    // frame_period cycles (1 666 667 is 60 per second at 100 MHz).
+    // FRAME_WAIT and the GPU is idle (simulation). Else frame_video high: a
+    // tick whenever video_tick is high, once per video frame (the board,
+    // milestone 5). Else a tick every frame_period cycles (1 666 667 is 60
+    // per second at 100 MHz). In every mode a tick only happens while
+    // tick_allow is high, and, with tick_waiting high, only while the core
+    // is waiting in FRAME_WAIT, so that no tick is ever missed. The board
+    // uses both to replay a recording a frame at a time (milestone 5, 4.6).
     input  logic        frame_fast,
     input  logic [31:0] frame_period,
+    input  logic        frame_video,
+    input  logic        video_tick,
+    input  logic        tick_allow,
+    input  logic        tick_waiting,
     output logic [31:0] frame,          // ticks since reset
+    output logic        frame_tick,     // high in the cycle of each tick
 
     // Buttons from outside: player 0 in bits 7:0, player 1 in 15:8.
     // Copied into BUTTONS at each tick.
@@ -88,8 +98,12 @@ module pf8_mmio (
     // bench checks that on every cycle).
     logic waiting, tick;
     assign waiting = io_req && !io_we && io_reg == R_FRAME_WAIT;
-    assign tick = frame_fast ? waiting && gpu_idle
-                             : timer == frame_period - 32'd1;
+    // The timer compares with >= so that a tick held back by tick_allow
+    // happens as soon as it is allowed.
+    assign tick = tick_allow && (waiting || !tick_waiting)
+                             && (frame_fast  ? waiting && gpu_idle
+                               : frame_video ? video_tick
+                               : timer >= frame_period - 32'd1);
 
     // ---- is this request a real register; what does a read return; may it go now? ----
     logic        ok, ready;
@@ -119,6 +133,7 @@ module pf8_mmio (
     assign io_gnt = !ok || ready;
 
     assign cpu_wait_frame = waiting && !tick;
+    assign frame_tick     = tick;
     assign cpu_wait_gpu   = io_req && ok && !ready && io_reg != R_FRAME_WAIT;
 
     logic accept, io_bad;

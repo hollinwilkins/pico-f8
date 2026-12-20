@@ -1,7 +1,9 @@
 # Milestone 5: the game on the board
 
-Status: designed and agreed at the check-in (2026-12-20); P1 next. Everything below is *from Claude, tentative* unless marked
-otherwise.
+Status: P1–P3 done (2026-12-20): the game runs on the board's CPU and is
+playable through the KVM. P4 next. Designed and agreed at the check-in
+(2026-12-20). The guide is [console-on-board.md](../console-on-board.md).
+Everything below is *from Claude, tentative* unless marked otherwise.
 
 Labels are explained in [overview.md](overview.md).
 
@@ -85,9 +87,9 @@ written, and a check-in.
 
 | Phase | Status | Where |
 |---|---|---|
-| P1 the console in the board design | Not started | `hw/console/`, `hw/board/` |
-| P2 the console daemon | Not started | `ps/` |
-| P3 the keyboard | Not started | `ps/` |
+| P1 the console in the board design | Done: 59 tests pass; 13 bugs put in by hand all caught; 100 MHz met (M5-I3) | `hw/console/`, `hw/board/` |
+| P2 the console daemon | Done: replayed frames 1, 60, 120, 500 and 948 match the desktop's on HDMI; 948 frames at 59.9 a second; two bugs found on the board and fixed | `ps/` |
+| P3 the keyboard | Done: playable with the KVM's keys; 2 ms taps count | `ps/`, `hw/board/` |
 | P4 playing through the KVM | Not started | `ps/`, `scripts/`, `docs/` |
 
 ### 3.1 P1: the console in the board design
@@ -107,6 +109,27 @@ written, and a check-in.
   Answers [M5-I3](#5-investigations).
 - Guide: the console in the board design.
 
+Done. *Measured:* all 59 tests pass (`board_console` is new, about 4½
+minutes); the 12 console tests pass unchanged with the GPU taken out of
+the console. Thirteen bugs put in by hand were all caught
+([guide, 7.2](../console-on-board.md#72-breaking-it-on-purpose)). The
+board design meets 100 MHz: +0.348 ns in the first build, +0.082 ns in
+the last; 15 457 LUTs, 20 block RAMs, 16 UltraRAMs
+([guide, 8](../console-on-board.md#8-size-and-timing)). As built,
+different from the design below:
+
+- The console core is a new file, `pf8_console_core.sv`, and
+  `pf8_console.sv` keeps M3's name and ports by wrapping it with
+  `pf8_gpu_single`. M3's bench and FPGA check use it unchanged.
+- `CONTROL` bit 1 holds the console in reset as well as the GPU.
+- A `TEXT_DROPPED` register (`0x58`) counts lost debug text, and a
+  `PRESSED` register (`0x5C`) was added in P3 ([4.5](#45-keys-and-buttons)).
+- In replay mode a tick also waits for the CPU to be in `FRAME_WAIT`,
+  added after P2 found a lost first tick on the board
+  ([4.6](#46-replaying-a-recorded-game)).
+- The bench replays 46 frames (the first button press is at frame 40)
+  and checks every 9th picture's hash against M1's.
+
 ### 3.2 P2: the console daemon
 
 - `pf8-run`: check the cart, load it, release the CPU, switch the screen
@@ -118,6 +141,17 @@ written, and a check-in.
   with `scripts/kvm-frame.py`.
 - Guide: the daemon.
 
+Done. *Measured* on the board: `--replay --stop` at frames 1, 60, 120, 500
+and 948, each picture matching the desktop's frame through the KVM; the
+whole log at 59.9 frames a second, each frame 1.55 ms on average from
+tick to FLIP done (2.30 ms worst); loading takes about 5 ms. Two bugs
+appeared only on the board, both now fixed and tested
+([guide, 9](../console-on-board.md#9-two-bugs-found-on-the-board)): a
+tick limit left over from the last game let a tick through before a
+replay started, and a tick during the game's start-up was lost.
+`pf8-run` now waits for each frame to be drawn before allowing the next
+tick in replay, and reports how long frames took.
+
 ### 3.3 P3: the keyboard
 
 - Read the keyboard with evdev; take it for the game while it runs, so
@@ -126,6 +160,13 @@ written, and a check-in.
   ([4.5](#45-keys-and-buttons)).
 - Esc (and Ctrl-C) ends the game, as on the desktop.
 - Guide: keys to buttons.
+
+Done. *Measured:* through the KVM, X starts the game, three 2 ms taps of
+the up arrow move the hedgehog three rows, and Esc ends the game and
+gives the screen back to Linux's console, with none of the keys typed
+into it. The "pressed since the last tick" set is kept by the hardware
+(`PRESSED`, cleared at each tick) rather than by `pf8-run`: only the
+hardware knows exactly when the tick was.
 
 ### 3.4 P4: playing through the KVM
 
@@ -193,6 +234,8 @@ layout is settled in P1.
 | `0x4C` | `TEXT` | read | Pops one character of the game's debug text: bit 8 set if there was one |
 | `0x50` | `EXIT` | read | Bit 31 set once the game has exited; its code below |
 | `0x54` | `BAD_ACCESS` | read | The console's bad-access count |
+| `0x58` | `TEXT_DROPPED` | read | As built: debug text lost because the queue was full |
+| `0x5C` | `PRESSED` | read/write | As built (P3): presses since the last tick; a write adds bits, each tick clears them ([4.5](#45-keys-and-buttons)) |
 
 M4's rule stays: the PS never waits on the bus. In the other direction,
 the game never waits for the PS either: its debug text goes into a
@@ -236,8 +279,11 @@ tick, so a press and release between two ticks would never be seen; that
 is exactly what the KVM sends for a key typed through its interface
 ([section 2](#2-decisions-this-milestone-starts-from)). So a button reads
 as pressed at a tick if it is held then, or was pressed at any time since
-the last tick. The daemon does this: it keeps a "pressed since" set,
-clears it when `FRAME` moves on, and writes held ∪ pressed-since. Keys
+the last tick. As planned, the daemon kept a "pressed since" set and
+cleared it when it saw `FRAME` move on. As built, the hardware keeps it
+instead (`PRESSED`, cleared in the cycle of the tick): the daemon would
+see the tick up to a few milliseconds late, and a tap could then count
+for two frames. Keys
 held in a browser arrive as separate down and up events, so holding works
 as on a real keyboard.
 
@@ -251,6 +297,12 @@ below `TICK_LIMIT`. `pf8-run --replay` writes frame `n`'s buttons, then
 raises `TICK_LIMIT` to `n + 1`, and waits for `FRAME` to get there. If the
 PS is late, the game waits a frame; it never sees the wrong buttons. The
 same idea as M3's fast mode, gated by the PS instead of the GPU.
+
+As built, two more rules, both from bugs found on the board
+([guide, 9](../console-on-board.md#9-two-bugs-found-on-the-board)): in
+replay mode a tick also waits for the CPU to be in `FRAME_WAIT`, so a
+tick during the game's start-up is not lost; and the daemon waits for
+frame `n` to be drawn (`GPU_FLIPS`) before raising the limit.
 
 `--replay log --stop N` stops at frame `N` and holds it on screen, so
 `scripts/kvm-frame.py` can check it against the desktop's frame.
@@ -275,11 +327,11 @@ same idea as M3's fast mode, gated by the PS instead of the GPU.
 | File | What |
 |---|---|
 | `hw/console/rtl/pf8_console.sv`, `pf8_mmio.sv` | GPU outside; video tick |
-| `hw/console/rtl/pf8_console_single.sv` | New: the console with `pf8_gpu_single`, for M3's bench |
+| `hw/console/rtl/pf8_console_core.sv` | New: the console without its GPU (as built; `pf8_console.sv` wraps it with `pf8_gpu_single` for M3's bench) |
 | `hw/board/rtl/pf8_board_core.sv`, `pf8_board_regs.sv` | The console, the GPU switch, the new registers |
 | `hw/board/fpga/build.tcl` | Adds the console's sources and the UltraRAM RAM body |
-| `ps/pf8_run.c` | New: the console daemon |
-| `ps/pf8_keys.c` | New: evdev, keys to buttons |
+| `ps/pf8_run.c` | New: the console daemon, keys included (as built: one file) |
+| `hw/board/tests/text.c` | New: the bench's program for text and exit |
 | `docs/console-on-board.md` | New: the guide |
 
 `hw/board/build.sh install` also copies the cart to
@@ -291,7 +343,7 @@ same idea as M3's fast mode, gated by the PS instead of the GPU.
 |---|---|---|---|
 | M5-I1 | Long runs of the board with the serial console recorded: does the freeze M4 saw once happen again, and why ([milestone 4, M4-I2](milestone4.md#5-investigations)) | The board froze once in about 3 ½ hours of M4's soak tests, cause unknown | Throughout |
 | M5-I2 | Unplug and replug the KVM's HDMI while live (M4-I1, not done) | A reconnected monitor should get the picture back | When someone is at the board |
-| M5-I3 | Does the whole design meet 100 MHz on the board | M3's console had 0.432 ns to spare alone; if it misses, M3-Q5's 50 MHz fallback | P1 |
+| M5-I3 | Does the whole design meet 100 MHz on the board | M3's console had 0.432 ns to spare alone; if it misses, M3-Q5's 50 MHz fallback | P1. *Answered:* yes, with +0.348 ns and then +0.082 ns in two builds; the slowest path is inside the FPU, as in M3 ([guide, 8](../console-on-board.md#8-size-and-timing)) |
 | M5-I4 | How long a key takes from the KVM to the screen: on the board, from the evdev event's time to the frame that shows it; then by eye through the web page | Whether playing through the KVM feels playable | P4 |
 
 ## 6. Open questions

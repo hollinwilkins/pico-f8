@@ -492,7 +492,9 @@ against the real, stricter period.
 ### 8.3 The registers
 
 [`pf8_board_regs.sv`](../hw/board/rtl/pf8_board_regs.sv), at offsets from
-`0xA000_0000`:
+`0xA000_0000`. (Milestone 5 added the console's registers after these, from
+`0x30`, and new `CONTROL` bits: see the [console-on-board
+guide, 3.3](console-on-board.md#33-the-new-registers).)
 
 | Offset | Name | Access | Meaning |
 |---|---|---|---|

@@ -28,7 +28,7 @@ set fpga $root/hw/console/fpga
 set rtl  $root/hw/console/rtl
 set gpu  $root/hw/gpu/rtl
 lappend files $fpga/pf8_ram2p_xpm.sv \
-    $rtl/pf8_bus.sv $rtl/pf8_mmio.sv $rtl/pf8_console.sv \
+    $rtl/pf8_bus.sv $rtl/pf8_mmio.sv $rtl/pf8_console_core.sv $rtl/pf8_console.sv \
     $gpu/pf8_fifo.sv $gpu/pf8_ram.sv $gpu/pf8_gpu.sv $gpu/pf8_gpu_single.sv $core_sv
 read_verilog -sv $files
 

@@ -1,7 +1,8 @@
-// The board design without the parts only Vivado knows (milestone 4): the
-// registers, the GPU, the display buffer and scanout. pf8_board.sv adds the
-// PS and the pixel clock around it; the Verilator bench (board_tb.cpp)
-// drives it directly. docs/video-hardware.md explains it.
+// The board design without the parts only Vivado knows (milestones 4 and 5):
+// the registers, the console's CPU and RAMs, the GPU, the display buffer and
+// scanout. pf8_board.sv adds the PS and the pixel clock around it; the
+// test bench (board_tb.cpp, in Verilator) drives it directly. docs/video-hardware.md
+// and docs/console-on-board.md explain it.
 module pf8_board_core (
     // The 100 MHz clock (pl_clk0) and its reset, from the PS.
     input  logic        clk,
@@ -41,22 +42,103 @@ module pf8_board_core (
     logic [31:0] control, cmd_data, rb_data, flips, errors, shown, frames;
     logic        cmd_push, cmd_full, rb_pop, rb_empty, idle;
     logic [9:0]  cmd_count;
-    logic        gpu_reset;
+
+    // CONTROL bit 1 holds the GPU, the display buffer's GPU side and the
+    // console in reset: a fresh start for each game, with no FPGA reload.
+    // The registers themselves reset only with the PS. Words written to
+    // GPU_CMD while the GPU is held are dropped, and counted; GPU_FREE reads
+    // 0 meanwhile.
+    //
+    // gpu_reset starts low and run_q high, and both change at the first
+    // clock edge of the PS's reset: the CPU's reset (both together) then
+    // falls once in simulation too, which its flip-flops need (research R7,
+    // section 4; pf8_console_core.sv).
+    logic gpu_reset = 1'b0, run_q = 1'b1;
+    always_ff @(posedge clk) begin
+        gpu_reset <= !rst_n || control[1];
+        run_q     <= control[3];
+    end
+
+    // ---- which side feeds the GPU: the PS (GPU_CMD) or the CPU -------------------
+    // The side not chosen sees a full command FIFO and an empty read-back
+    // FIFO: the PS's words are dropped and counted, the CPU waits.
+    logic        from_cpu;
+    logic        p_push, p_rb_pop, c_push, c_rb_pop;
+    logic [31:0] p_data, c_data;
+    assign from_cpu = control[2];
+    assign cmd_push = from_cpu ? c_push   : p_push;
+    assign cmd_data = from_cpu ? c_data   : p_data;
+    assign rb_pop   = from_cpu ? c_rb_pop : p_rb_pop;
+
+    // ---- the console's side of the registers --------------------------------------
+    logic        load_en, load_cart, text_pop, text_empty, debug_valid, exit_valid, exited;
+    logic [14:0] load_addr;
+    logic [31:0] load_data, seed, boot_addr, tick_limit, frame, exit_code, bad_access, text_dropped;
+    logic [30:0] exit_saved;
+    logic [15:0] buttons, pressed;
+    logic        pressed_set, frame_tick;
+    logic [7:0]  text_char, debug_char;
+    logic        text_full;
 
     pf8_board_regs regs (
         .clk, .rst_n,
         .awaddr, .awvalid, .awready, .wdata, .wstrb, .wvalid, .wready, .bresp, .bvalid, .bready,
         .araddr, .arvalid, .arready, .rdata, .rresp, .rvalid, .rready,
         .control, .locked,
-        .cmd_push, .cmd_data, .cmd_full(cmd_full || gpu_reset),
-        .cmd_count(gpu_reset ? 10'd512 : cmd_count), .rb_pop, .rb_data, .rb_empty,
-        .idle, .flips, .errors, .shown, .frames);
+        .cmd_push(p_push), .cmd_data(p_data), .cmd_full(cmd_full || gpu_reset || from_cpu),
+        .cmd_count(gpu_reset || from_cpu ? 10'd512 : cmd_count), .rb_pop(p_rb_pop), .rb_data,
+        .rb_empty(rb_empty || from_cpu),
+        .idle, .flips, .errors, .shown, .frames,
+        .load_en, .load_cart, .load_addr, .load_data, .seed, .boot_addr, .buttons, .pressed_set, .pressed,
+        .tick_limit,
+        .frame, .text_pop, .text_char, .text_empty, .text_dropped,
+        .exited, .exit_code(exit_saved), .bad_access);
 
-    // CONTROL bit 1 holds the GPU, and the display buffer's GPU side, in
-    // reset: a fresh start for each game, with no FPGA reload. The registers
-    // themselves reset only with the PS. Words written to GPU_CMD while the
-    // GPU is held are dropped, and counted; GPU_FREE reads 0 meanwhile.
-    always_ff @(posedge clk) gpu_reset <= !rst_n || control[1];
+    // ---- the console: the CPU, its RAMs, its bus and registers -----------------------
+    // A tick at each new picture: VIDEO_FRAMES (already on this clock) moving
+    // on. In replay mode (CONTROL bit 4), only while FRAME is below
+    // TICK_LIMIT, and only while the CPU is waiting for it: a tick that came
+    // while the game was still busy (starting up, say) would be lost, and
+    // the replay would wait for the game for ever.
+    logic [31:0] frames_q;
+    logic        video_tick;
+    always_ff @(posedge clk) frames_q <= frames;
+    assign video_tick = frames != frames_q;
+
+    pf8_console_core console (
+        .clk, .rst_n(!gpu_reset),
+        .run(run_q), .load_en, .load_cart, .load_addr, .load_data, .seed, .boot_addr,
+        .frame_fast(1'b0), .frame_period(32'd1666667), .frame_video(1'b1), .video_tick,
+        .tick_allow(!control[4] || frame < tick_limit), .tick_waiting(control[4]), .frame, .frame_tick,
+        .buttons(buttons | pressed),
+        .gpu_cmd_push(c_push), .gpu_cmd_data(c_data), .gpu_cmd_full(cmd_full || gpu_reset || !from_cpu),
+        .gpu_rb_pop(c_rb_pop), .gpu_rb_data(rb_data), .gpu_rb_empty(rb_empty || !from_cpu),
+        .gpu_idle(idle), .gpu_flips(flips),
+        .debug_valid, .debug_char, .exit_valid, .exit_code, .bad_access,
+        .cpu_wait_gpu(), .cpu_wait_frame());
+
+    // The game's debug text waits here for the PS. The game never waits for
+    // it: a character that finds the queue full is dropped and counted.
+    pf8_fifo #(.WIDTH(8), .DEPTH_LOG2(9)) text (
+        .clk, .reset(gpu_reset),
+        .push(debug_valid && !text_full), .push_data(debug_char), .full(text_full),
+        .pop(text_pop), .pop_data(text_char), .empty(text_empty), .count());
+
+    // PRESSED: presses since the last tick. A tick latches BUTTONS | PRESSED
+    // and clears PRESSED in the same cycle; a press written in that very
+    // cycle is kept, for the next tick.
+    always_ff @(posedge clk) begin
+        if (gpu_reset) begin
+            text_dropped <= '0; exited <= 1'b0; exit_saved <= '0; pressed <= '0;
+        end else begin
+            pressed <= (frame_tick ? 16'h0 : pressed) | (pressed_set ? load_data[15:0] : 16'h0);
+            if (debug_valid && text_full) text_dropped <= text_dropped + 1;
+            if (exit_valid && !exited) begin
+                exited <= 1'b1;
+                exit_saved <= exit_code[30:0];
+            end
+        end
+    end
 
     logic        disp_we;
     logic [12:0] disp_addr, raddr;

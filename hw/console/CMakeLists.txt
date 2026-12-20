@@ -32,6 +32,9 @@ endif()
 set(core_flist "${CMAKE_CURRENT_BINARY_DIR}/cv32e40p.f")
 file(WRITE "${core_flist}" "${flist}")
 string(REGEX MATCHALL "[^\n]+\\.s?v" core_files "${flist}")
+# The board design (hw/board) builds the console core into its bench too.
+set(PF8_CORE_FLIST "${core_flist}" CACHE INTERNAL "CV32E40P's file list, for Verilator")
+set(PF8_CORE_FILES "${core_files}" CACHE INTERNAL "CV32E40P's sources")
 
 set(gpu_dir "${PROJECT_SOURCE_DIR}/hw/gpu")
 verilate_tb(console_tb TOP pf8_console
@@ -43,6 +46,7 @@ verilate_tb(console_tb TOP pf8_console
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_ram2p.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_bus.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_mmio.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_console_core.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/rtl/pf8_console.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/tb/console_tb.cpp"
     INCLUDES "${PROJECT_SOURCE_DIR}/refmodel" "${PROJECT_SOURCE_DIR}/sdk/include" "${gpu_dir}/tb"
