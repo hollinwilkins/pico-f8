@@ -37,3 +37,20 @@ add_test(NAME console_frame_timed COMMAND "${console_tb_EXE}" "${console_frame_s
 
 set_tests_properties(console_gpu_flood console_gpu_read console_frame_fast console_frame_timed
     PROPERTIES LABELS console)
+
+# P3: the game, built for the console by pf8_add_game (game/CMakeLists.txt).
+set(game_bin "${PROJECT_BINARY_DIR}/game/hedgehog_console.bin")
+function(console_game_test name frames)
+    add_test(NAME ${name}
+        COMMAND "${CMAKE_COMMAND}"
+            -DTB=${console_tb_EXE}
+            -DPROGRAM=${game_bin}
+            -DLOG=${PROJECT_SOURCE_DIR}/tests/replays/hedgehog.log
+            -DFRAMES=${frames}
+            -DFRAMETOOL=$<TARGET_FILE:pf8frame>
+            -DHASHES=${PROJECT_SOURCE_DIR}/tests/replays/hedgehog.hashes
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${name}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/game.cmake")
+endfunction()
+console_game_test(console_game 120)
+set_tests_properties(console_game PROPERTIES LABELS console)

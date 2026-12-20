@@ -17,6 +17,7 @@ if (PF8_WINDOW)
     include(WgpuNative)
     include(GLFW3)
 endif()
+include(RiscV)
 include(Pf8Game)
 
 # Set after the dependencies above so it applies to pico-f8's code only.

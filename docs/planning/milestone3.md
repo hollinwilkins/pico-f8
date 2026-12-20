@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed and reviewed; P1 and P2 done, waiting for the owner's check-in. The check-in
+Status: designed and reviewed; P1–P3 done, waiting for the owner's check-in. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -101,7 +101,7 @@ written, and a check-in.
 |---|---|---|
 | P1 the CPU, its RAM and the loader | Done: 4 tests pass; 10 hardware mutations caught | `hw/console/`, `sdk/console/`, `cmake/RiscV.cmake` |
 | P2 the GPU and frame timing | Done: 8 tests pass; 9 more hardware mutations caught | `hw/console/`, `hw/gpu/tb/gpu_check.h` |
-| P3 the SDK on RISC-V and the game | Not started | `sdk/console/`, `cmake/` |
+| P3 the SDK on RISC-V and the game | Done: the first 120 frames match M1's hashes, in 53 s | `sdk/console/`, `cmake/Pf8Game.cmake`, `hw/console/tests/` |
 | P4 `.pf8` carts | Not started | `sdk/`, `tools/`, `hw/console/` |
 | P5 the whole game | Not started | `hw/console/tests/` |
 | P6 FPGA build check | Not started | `hw/console/fpga/` |
@@ -163,6 +163,13 @@ drops without a new word, and the guard is gone
 - Test: `console_game`, the first 120 frames of M1's play-through, checked
   against M1's frame hashes and the reference model.
 - Guide: how a frame flows from the game's C code to pixels.
+
+Done. `console_game` passes: all 120 frames match the reference model and
+M1's hashes. It simulates 18.6 million cycles in 53 seconds (about 154 000
+cycles per frame, close to R7's estimate of 150 000), so it stays in the
+every-build tests. The game for the console is 19 442 bytes. A wrong seed
+fails at frame 0; reading the buttons a frame late fails at frame 40, the
+first frame with a button pressed.
 
 ### 3.4 P4: .pf8 carts
 

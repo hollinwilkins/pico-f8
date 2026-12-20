@@ -1,5 +1,6 @@
 # Default font, generated from the CC-0 font image.
 set(font_c "${CMAKE_CURRENT_BINARY_DIR}/pf8_font.c")
+set(PF8_FONT_C "${font_c}" PARENT_SCOPE)   # also compiled into console builds of games
 add_custom_command(
     OUTPUT "${font_c}"
     COMMAND pf8asset font "${CMAKE_CURRENT_SOURCE_DIR}/assets/pf8_font.png" "${font_c}"

@@ -2,8 +2,9 @@
 
 Status: covers milestone 3's P1 (the CPU, the bus, program RAM, reset and
 loading, the start-up code) and P2 (the GPU, its registers, frame timing
-and buttons). The game (P3), carts (P4) and the FPGA build (P6) are added
-as they are built. The design and its reasons are in
+and buttons) and P3 (the SDK's console runtime, and the game running on
+the console). Carts (P4) and the FPGA build (P6) are added as they are
+built. The design and its reasons are in
 [milestone3.md](planning/milestone3.md); the research behind it in
 [R7](research/r7-console-cpu.md). This guide explains how it works.
 
@@ -29,6 +30,8 @@ Contents
   - [8.2 The linker script](#82-the-linker-script)
   - [8.3 No C library](#83-no-c-library)
   - [8.4 How CMake builds a program](#84-how-cmake-builds-a-program)
+  - [8.5 The SDK's runtime](#85-the-sdks-runtime)
+  - [8.6 One frame, start to finish](#86-one-frame-start-to-finish)
 - [9. Testing](#9-testing)
   - [9.1 The test bench](#91-the-test-bench)
   - [9.2 The test programs](#92-the-test-programs)
@@ -412,6 +415,69 @@ with `crt0.S` and `mem.c`, using the same float flags as the desktop
 is missing, the console's tests are skipped with a message and the rest of
 the build carries on.
 
+A game gets a console build for free: `pf8_add_game` (in
+[`cmake/Pf8Game.cmake`](../cmake/Pf8Game.cmake)), which builds the desktop
+program, also builds `<game>_console.bin` from the same game sources, the
+SDK's `pf8.c` and `pf8g.c`, its font, the game's assets, and the console
+runtime. The road-crossing game is 19 442 bytes.
+
+### 8.5 The SDK's runtime
+
+The SDK talks to whatever it runs on through four *port* functions
+([`sdk/src/pf8_port.h`](../sdk/src/pf8_port.h)): send a GPU word, read a
+read-back word, read the buttons, print debug text. The desktop runtime
+implements them with the C reference model and the keyboard; the console's,
+[`sdk/console/runtime.c`](../sdk/console/runtime.c), with the registers:
+
+| Port function | On the console |
+|---|---|
+| `pf8_port_gpu_write(w)` | Store `w` to `GPU_CMD` (waits while the FIFO is full) |
+| `pf8_port_gpu_read()` | Load from `GPU_READ` (waits for the word) |
+| `pf8_port_buttons(p)` | Player `p`'s byte of `BUTTONS`, six buttons as on the desktop |
+| `pf8_port_print(s)` | Each character to `DEBUG_CHAR`, then a newline |
+
+Each is one or two instructions; the waiting happens in the hardware
+([6.1](#61-registers-that-wait)). The rest of the SDK, and the game, are
+the same C files the desktop compiles.
+
+`main` is short:
+
+```c
+pf8__startup(PF8_SEED);   // reset the GPU, upload font and assets, pf8_init
+for (;;) {
+    (void)PF8_FRAME_WAIT; // wait for the tick; BUTTONS now holds this frame's buttons
+    pf8__frame();         // input, pf8_update, pf8_draw, FLIP
+}
+```
+
+The order matters: wait first, then run the frame, so frame `n` reads the
+buttons latched at the tick that started it. The other way round, every
+frame would see the previous frame's buttons; the game test catches that at
+frame 40, the first frame of M1's log with a button pressed.
+
+### 8.6 One frame, start to finish
+
+![Timeline of one frame: at tick n the CPU runs pf8__frame for about 6 000 cycles, sending about 210 command words into the FIFO, then waits in FRAME_WAIT; the GPU takes the words as it gets to them and draws for most of the frame, then runs FLIP, which shows frame n, and goes idle; tick n+1 follows. About 150 000 cycles from tick to tick in fast mode; not to scale](img/console-frame.svg)
+
+1. The tick: `FRAME_WAIT` grants the core's waiting load, and `BUTTONS`
+   takes the frame's buttons.
+2. `pf8__frame` reads the buttons, runs the game's `pf8_update` and
+   `pf8_draw`, and ends with `FLIP`. Each drawing call (`pf8g_map`,
+   `pf8g_spr`, `pf8g_print`...) becomes a few command words, stored to
+   `GPU_CMD`. A frame of the road-crossing game is about 210 words, and its
+   CPU work about 6 000 cycles.
+3. The 512-word FIFO holds them all, so the CPU rarely waits for it; it
+   goes straight to `FRAME_WAIT` and waits there.
+4. Meanwhile the GPU works through the FIFO, drawing into VRAM, which takes
+   most of the frame. `FLIP` copies the finished screen to the display
+   buffer: frame `n` is shown.
+5. The GPU is idle. In fast mode that is the next tick; in timed mode the
+   tick comes when the 1/60 s is up.
+
+So the console's frame is almost all GPU work, as R7 predicted: in the game
+test, about 154 000 cycles from tick to tick, of which the CPU is busy for
+about 4%.
+
 ## 9. Testing
 
 ### 9.1 The test bench
@@ -470,6 +536,7 @@ Each returns its number of failed checks, and prints what failed.
 | `console_gpu_read` | 4 096 bytes written to VRAM and read back, the longest one read; then reads of 1, 3 and 5 bytes at odd addresses. The CPU reads as soon as it asks, so `GPU_READ` waits |
 | `console_frame_fast` | Fast mode: `FRAME_WAIT` returns each new frame number, `BUTTONS` holds the log's byte for it, the tick waits for a busy GPU, and comes quickly when it is idle |
 | `console_frame_timed` | Timed mode with a 5 000-cycle period: exactly 5 000 cycles between ticks, and the same buttons |
+| `console_game` | The road-crossing game with M1's input log for 120 frames. Every frame is checked against the reference model, and afterwards all 120 against the frame hashes M1 stored, so the console plays exactly as the desktop did |
 
 `console_frame_fast` and `console_frame_timed` run the same program; the
 seed tells it which mode to expect (0 for fast, otherwise the period).
@@ -477,9 +544,17 @@ Their input log is
 [`hw/console/tests/buttons.log`](../hw/console/tests/buttons.log), 64
 frames of made-up buttons.
 
-Run them with `ctest --preset debug -L console`. Together they take about 6
-seconds; the console simulates about 350 000 to 550 000 cycles a second
-(less with the GPU busy).
+Run them with `ctest --preset debug -L console`. Together they take about a
+minute, most of it `console_game` (18.6 million cycles); the console
+simulates about 350 000 to 550 000 cycles a second (less with the GPU
+busy).
+
+`console_game` is run by [`hw/console/tests/game.cmake`](../hw/console/tests/game.cmake):
+the bench writes every frame shown to a file, then `pf8frame check` (M1's
+tool) compares them with the first 120 lines of
+[`tests/replays/hedgehog.hashes`](../tests/replays/hedgehog.hashes). Two
+deliberate mistakes were tried on it: the wrong seed fails at frame 0, and
+reading the buttons a frame late ([8.5](#85-the-sdks-runtime)) at frame 40.
 
 ### 9.3 Breaking it on purpose
 
@@ -562,4 +637,7 @@ on purpose.
 | `hw/console/tests/sw/*.c` | Test programs |
 | `hw/console/CMakeLists.txt` | Builds the bench from CV32E40P's file list and ours |
 | `sdk/console/crt0.S`, `link.ld`, `mem.c`, `pf8_console.h` | The RISC-V side of the SDK |
+| `sdk/console/runtime.c` | The SDK's port functions on the registers, and `main` |
+| `cmake/Pf8Game.cmake` | Builds each game for the desktop and, with the RISC-V compiler, for the console |
+| `hw/console/tests/game.cmake` | Runs the game test and checks the frames against M1's hashes |
 | `cmake/RiscV.cmake` | Finds the RISC-V compiler; builds programs |
