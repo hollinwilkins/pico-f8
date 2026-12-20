@@ -1,3 +1,6 @@
 [submodule "third_party/calyx"]
 	path = third_party/calyx
 	url = https://github.com/calyxir/calyx
+[submodule "third_party/cv32e40p"]
+	path = third_party/cv32e40p
+	url = https://github.com/openhwgroup/cv32e40p

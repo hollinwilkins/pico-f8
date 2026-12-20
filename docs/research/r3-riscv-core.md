@@ -130,7 +130,7 @@ It ran in 1,626 cycles.
 
 A program using `fsqrt.s` stopped fetching instructions at the first
 square root; `fdiv.s` uses the same unit. Building with randomized initial
-register values did not help. The cause is not yet known
+register values did not help. The cause was later found to be the test bench's reset
 ([R3-I1](#8-not-yet-answered)).
 
 **Workaround:** GCC's `-mno-fdiv` option makes the compiler call software
@@ -149,7 +149,7 @@ version's cycle count is unknown because it hangs.
 
 Compiler flags used: `-march=rv32imf_zicsr -mabi=ilp32f -O2
 -ffp-contract=off -fno-math-errno`, plus `-mno-fdiv` while
-[R3-I1](#8-not-yet-answered) is open.
+[R3-I1](#8-not-yet-answered) was open; [R7](r7-console-cpu.md#4-divide-and-square-root-m3-i1) found the fix, so it is no longer needed.
 
 ## 6. Matching the C reference model bit for bit
 
@@ -186,11 +186,16 @@ shape with one RAM and two output registers.
 
 ## 8. Not yet answered
 
-| ID | Investigation | Why it matters | When |
-|---|---|---|---|
-| R3-I1 | Why divide/square root hang in Verilator: try a newer Verilator, its `--timing` mode, or another simulator | Until fixed, games use software divide and square root | Start of M3 |
-| R3-I2 | FPGA size and clock speed of CV32E40P with the FPU, and with `FPU_ADDMUL_LAT` / `FPU_OTHERS_LAT` set to 1–2 | Whole-chip budget; CPU clock | First Vivado build |
-| R3-I3 | Program RAM size the game needs (code + data + stack) | Sizes the RAM; the architecture draft lists this as an open question | During M3, once the game exists |
+None. All three are answered in [R7](r7-console-cpu.md):
+
+- **R3-I1** (divide and square root hang): a test-bench bug; reset must
+  *fall*. Hardware divide works and matches the PC
+  ([R7, 4](r7-console-cpu.md#4-divide-and-square-root-m3-i1)).
+- **R3-I2** (FPGA size and clock): about 10% of the chip's logic, and at
+  most about 68 MHz with the FPU
+  ([R7, 10](r7-console-cpu.md#10-the-core-on-the-fpga-m3-i7)).
+- **R3-I3** (program RAM): 19 KB plus 256 bytes of stack for the game
+  ([R7, 7](r7-console-cpu.md#7-the-game-on-the-core-m3-i5)).
 
 ## 9. Open questions
 

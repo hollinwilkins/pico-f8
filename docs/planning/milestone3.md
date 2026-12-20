@@ -1,8 +1,10 @@
 # Milestone 3: the whole console in simulation
 
-Status: outline only, not designed yet. Check-in after M2 in progress:
-questions in [section 6](#6-open-questions), research proposed in
-[section 5](#5-investigations-carried-in). Everything below is *from Claude, tentative* unless marked
+Status: outline only, not designed yet. The check-in after M2 is done
+([section 2](#2-decisions-this-milestone-starts-from)); research
+[R7](../research/r7-console-cpu.md) is done
+([section 5](#5-investigations-carried-in)) and its question answered
+([section 2](#2-decisions-this-milestone-starts-from)). The design is next. Everything below is *from Claude, tentative* unless marked
 otherwise.
 
 Labels are explained in [overview.md](overview.md).
@@ -41,6 +43,15 @@ frames as the desktop run.
     until there is room; the SDK just writes.
   - Research doc R7 comes before the design
     ([section 5](#5-investigations-carried-in)).
+  - Program RAM and the cart buffer are 128 KB each, in UltraRAM (16 of the
+    chip's 64 blocks; no block RAM. This said 8 until R7 measured it: a
+    block holds 4 096 words, so a 128 KB RAM of 32-bit words takes 8), if [M3-I6](#5-investigations-carried-in)
+    confirms UltraRAM works; otherwise 64 KB each in block RAM. Raising
+    the limits later is cheap, lowering them is not.
+- *From user* (M3-Q5, after R7): the CPU's FPU is pipelined deeper so
+  the whole console runs at 100 MHz on one clock. If that cannot be made
+  to work, one 50 MHz clock for everything instead
+  ([R7, section 12](../research/r7-console-cpu.md#12-open-questions)).
 
 ## 3. Phases (outline)
 
@@ -74,7 +85,7 @@ frames as the desktop run.
 
 ## 5. Investigations carried in
 
-*From Claude, proposed:* one research doc, R7, before the design, as R6
+*From user* (agreed at the check-in): one research doc, R7, before the design, as R6
 came before M2's. It answers:
 
 | ID | Investigation | Why it matters |
@@ -83,34 +94,18 @@ came before M2's. It answers:
 | M3-I2 | CV32E40P's data port held waiting (`gnt` low) on a store to a full FIFO: does the core simply wait? | Confirms the owner's choice that a store to a full FIFO waits in hardware ([section 2](#2-decisions-this-milestone-starts-from)) |
 | M3-I3 | Start-up code, linker script and C library for a bare-metal game (newlib nano or picolibc) | The RISC-V side of the SDK |
 | M3-I4 | Simulation speed of CV32E40P plus the M2 GPU, in frames per second | How long a replay test can be on every build |
-| M3-I5 | Program RAM the game needs, stack included ([R3-I3](../research/r3-riscv-core.md#8-not-yet-answered)) | Sizes program RAM ([M3-Q1](#6-open-questions)) |
-| M3-I6 | Program RAM and cart buffer in UltraRAM: does Vivado build it, and does it answer in one cycle at 100 MHz? | UltraRAM is otherwise unused ([M3-Q1](#6-open-questions)) |
+| M3-I5 | Program RAM the game needs, stack included ([R3-I3](../research/r3-riscv-core.md#8-not-yet-answered)) | Checks 128 KB is enough ([section 2](#2-decisions-this-milestone-starts-from)) |
+| M3-I6 | Program RAM and cart buffer in UltraRAM: does Vivado build it, and does it answer in one cycle at 100 MHz? | Program RAM and the cart buffer go there ([section 2](#2-decisions-this-milestone-starts-from)) |
+| M3-I7 | CV32E40P with its FPU on the FPGA: size and clock speed ([R3-I2](../research/r3-riscv-core.md#8-not-yet-answered)); added during R7 | Sets the CPU's clock |
+
+*Measured*, all answered in [R7](../research/r7-console-cpu.md#1-question-and-short-answer):
+the divide hang was a test-bench reset bug (hardware divide now matches the
+PC); a held store simply waits; the game needs no C library, 19 KB of
+program and 256 bytes of stack; its first 120 frames on the core send the
+same GPU words as the desktop build; core plus GPU should simulate at about
+1.7 frames a second (*estimated*); UltraRAM works through Vivado's XPM
+macro; the core with its FPU reaches only about 68 MHz.
 
 ## 6. Open questions
 
-Raised at the check-in after M2 (*from Claude*). M3-Q1, M3-Q3 and M3-Q4
-are answered ([section 2](#2-decisions-this-milestone-starts-from)); the
-one left is renumbered M3-Q1.
-
-**M3-Q1: how big may a cart and program RAM be?**
-
-- *Program RAM* holds the game's code, data, stack and heap. The cart
-  *buffer* holds the whole `.pf8` file, read-only, so the SDK can read
-  asset sections at start-up and on `pf8_reload`.
-- *Measured:* the game needs about 23 KB of each. A PICO-8 cart's data
-  alone is about 17 KB, and compiled C is larger than PICO-8's
-  token-limited Lua, so a bigger game could need several times this.
-- *Cost:* only on-chip memory. The chip has 144 block RAM tiles (4.5 KB)
-  and 64 UltraRAM blocks (36 KB). The GPU uses 18 block RAM tiles; video
-  output and sound will want more block RAM later. Nothing uses UltraRAM.
-  UltraRAM can't be filled by the bitstream, but program RAM and the cart
-  buffer are filled by the PS anyway ([M3-I6](#5-investigations-carried-in)).
-- *Limits:* raising a limit later is easy (one parameter and the linker
-  script); lowering it breaks games that grew into it. PICO-8 keeps its
-  limits small on purpose, to shape its games.
-
-| Option | Program RAM, cart buffer | Uses |
-|---|---|---|
-| A (recommended) | 128 KB each, in UltraRAM | 8 of 64 UltraRAMs; no block RAM |
-| B | 64 KB each, in UltraRAM: a deliberate, PICO-8-like limit | 4 UltraRAMs |
-| C | 64 KB each, in block RAM | 32 tiles, 22% of block RAM |
+None open.

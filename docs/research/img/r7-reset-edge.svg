@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="380" viewBox="0 0 1000 380" font-family="sans-serif" font-size="14">
+<rect width="1000" height="380" fill="#fff"/>
+
+<text x="20" y="30" font-weight="bold">Before: reset held low from time 0 (the bench's first version)</text>
+<text x="20" y="70" font-size="13">rst_ni</text>
+<polyline points="120,80 520,80 520,50 960,50" fill="none" stroke="#333" stroke-width="2"/>
+<text x="300" y="72" text-anchor="middle" font-size="12">low from the start: no falling edge</text>
+<text x="20" y="120" font-size="13">FPU clock</text>
+<polyline points="120,125 960,125" fill="none" stroke="#999" stroke-width="2" stroke-dasharray="4 4"/>
+<text x="540" y="115" font-size="12" fill="#666">gated off while the FPU is idle</text>
+<rect x="120" y="140" width="840" height="34" rx="4" fill="#fdecea" stroke="#c62828"/>
+<text x="540" y="162" text-anchor="middle" font-size="13">divide/sqrt flops never see a falling edge or a clock → are never reset → fdiv.s hangs</text>
+
+<text x="20" y="220" font-weight="bold">After: reset starts high, then falls, then rises</text>
+<text x="20" y="260" font-size="13">rst_ni</text>
+<polyline points="120,240 240,240 240,270 520,270 520,240 960,240" fill="none" stroke="#333" stroke-width="2"/>
+<line x1="240" y1="230" x2="240" y2="290" stroke="#2e7d32" stroke-dasharray="3 3"/>
+<text x="248" y="300" font-size="12" fill="#2e7d32">falling edge: every</text>
+<text x="248" y="315" font-size="12" fill="#2e7d32">"negedge rst_ni" flop resets</text>
+<text x="20" y="345" font-size="13">result</text>
+<rect x="120" y="328" width="840" height="34" rx="4" fill="#e8f5e9" stroke="#2e7d32"/>
+<text x="540" y="350" text-anchor="middle" font-size="13">all flops start known → fdiv.s and fsqrt.s finish and match software</text>
+</svg>

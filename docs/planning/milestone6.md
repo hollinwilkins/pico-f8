@@ -1,6 +1,6 @@
 # Milestone 6: sound
 
-Status: outline only, not designed yet. Research R7 comes first, then this
+Status: outline only, not designed yet. Research R8 comes first, then this
 milestone is designed at the check-in after M5. Everything below is *from
 Claude, tentative* unless marked otherwise.
 
@@ -34,14 +34,14 @@ HDMI.
 
 ## 3. Phases (outline)
 
-1. R7 research.
+1. R8 research.
 2. Sound in the reference model and the desktop runtime; the game's sounds.
 3. Sound unit in simulation, compared with the reference model's samples.
 4. Live audio on the board.
 
 ## 4. Research needed first
 
-R7, before this milestone is designed: which parts of PICO-8's sound model
+R8, before this milestone is designed: which parts of PICO-8's sound model
 the game needs, the live audio input of the DisplayPort controller, and
 whether the board's DP-to-HDMI converter (STDP4320) passes audio through.
 

@@ -114,7 +114,7 @@ Done when: the game is playable on HDMI with the keyboard. Outline:
 
 ### 3.6 M6: sound
 
-Research sound (R7) first, then build the sound unit the game needs, check
+Research sound (R8) first, then build the sound unit the game needs, check
 it in simulation against the reference model, and play it over HDMI.
 
 Done when: the game on the board has sound. Outline:
@@ -214,4 +214,5 @@ None at this level. Each milestone document has its own.
 | R4 | [r4-kv260-workflow.md](../research/r4-kv260-workflow.md) | Building and loading PL designs on the KV260 |
 | R5 | [r5-dp-live-video.md](../research/r5-dp-live-video.md) | Live video into the DisplayPort controller |
 | R6 | [r6-gpu-building-blocks.md](../research/r6-gpu-building-blocks.md) | GPU building blocks in Calyx: FIFO connection, command choice, cycles per pixel, simulation speed (M2 check-in) |
-| R7 | not yet written | Sound; researched just before M6 |
+| R7 | [r7-console-cpu.md](../research/r7-console-cpu.md) | The console CPU in simulation: divide and square root, bus waits, start-up and C library, simulation speed, program RAM size, UltraRAM, CV32E40P on the FPGA (M3 check-in) |
+| R8 | not yet written | Sound; researched just before M6 |
