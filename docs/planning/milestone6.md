@@ -48,3 +48,11 @@ whether the board's DP-to-HDMI converter (STDP4320) passes audio through.
 ## 5. Open questions
 
 None yet; raised at the check-in after M5.
+
+Carried from M5, to be placed in this milestone's investigations at its
+design ([milestone 5, 5](milestone5.md#5-investigations)):
+
+- M5-I1: the board froze once in M4 (cause unknown) and not since, in
+  M5's long runs. Keep recording the serial console during long runs.
+- M5-I2: unplug and replug the KVM's HDMI while the game is live; needs
+  a person at the board.

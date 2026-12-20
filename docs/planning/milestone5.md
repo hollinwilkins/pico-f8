@@ -1,8 +1,8 @@
 # Milestone 5: the game on the board
 
-Status: P1–P3 done (2026-12-20): the game runs on the board's CPU and is
-playable through the KVM. P4 next. Designed and agreed at the check-in
-(2026-12-20). The guide is [console-on-board.md](../console-on-board.md).
+Status: done (2026-12-20). The game runs on the board's CPU and is
+playable through the KVM. Designed and agreed at the check-in
+(2026-12-20), then built in four phases. The guide is [console-on-board.md](../console-on-board.md).
 Everything below is *from Claude, tentative* unless marked otherwise.
 
 Labels are explained in [overview.md](overview.md).
@@ -90,7 +90,7 @@ written, and a check-in.
 | P1 the console in the board design | Done: 59 tests pass; 13 bugs put in by hand all caught; 100 MHz met (M5-I3) | `hw/console/`, `hw/board/` |
 | P2 the console daemon | Done: replayed frames 1, 60, 120, 500 and 948 match the desktop's on HDMI; 948 frames at 59.9 a second; two bugs found on the board and fixed | `ps/` |
 | P3 the keyboard | Done: playable with the KVM's keys; 2 ms taps count | `ps/`, `hw/board/` |
-| P4 playing through the KVM | Not started | `ps/`, `scripts/`, `docs/` |
+| P4 playing through the KVM | Done: M5-I4 answered (the KVM is most of the delay); a 1 h 51 min run of 364 replays, all clean; M5-I2 still needs a person at the board | `ps/`, `scripts/`, `docs/` |
 
 ### 3.1 P1: the console in the board design
 
@@ -175,6 +175,15 @@ hardware knows exactly when the tick was.
 - Long runs with the serial console recorded
   ([M5-I1](#5-investigations)).
 - Guide: setting it up and playing; README.
+
+Done. *Measured:* M5-I4 as in [section 5](#5-investigations): `pf8-run`
+now follows each key press to its frame on screen and reports the times,
+and `scripts/kvm-latency.py` times the KVM's part. A run of
+`scripts/board-soak.sh --console` (new: replays the whole log through
+`pf8-run` and checks the last frame on HDMI) lasted 1 h 51 min: 364
+plays, each at 59.93 to 59.99 frames a second with no frame over 16 ms,
+each last frame matching, and nothing on the serial console. The guide's
+section 2 is how to play; the README says the same in short.
 
 ## 4. Design
 
@@ -341,10 +350,10 @@ frame `n` to be drawn (`GPU_FLIPS`) before raising the limit.
 
 | ID | Investigation | Why it matters | When |
 |---|---|---|---|
-| M5-I1 | Long runs of the board with the serial console recorded: does the freeze M4 saw once happen again, and why ([milestone 4, M4-I2](milestone4.md#5-investigations)) | The board froze once in about 3 ½ hours of M4's soak tests, cause unknown | Throughout |
-| M5-I2 | Unplug and replug the KVM's HDMI while live (M4-I1, not done) | A reconnected monitor should get the picture back | When someone is at the board |
+| M5-I1 | Long runs of the board with the serial console recorded: does the freeze M4 saw once happen again, and why ([milestone 4, M4-I2](milestone4.md#5-investigations)) | The board froze once in about 3 ½ hours of M4's soak tests, cause unknown | Throughout. *Partly answered:* it did not happen again. The board ran 3 ½ hours from power-on with automatic updates off, including a 1 h 51 min soak (364 plays) with the serial console recorded: no problem, nothing on the console. Its cause is still unknown, so it stays a watch item, carried to M6 |
+| M5-I2 | Unplug and replug the KVM's HDMI while live (M4-I1, not done) | A reconnected monitor should get the picture back | Not done: it needs a person at the board. Carried to M6 |
 | M5-I3 | Does the whole design meet 100 MHz on the board | M3's console had 0.432 ns to spare alone; if it misses, M3-Q5's 50 MHz fallback | P1. *Answered:* yes, with +0.348 ns and then +0.082 ns in two builds; the slowest path is inside the FPU, as in M3 ([guide, 8](../console-on-board.md#8-size-and-timing)) |
-| M5-I4 | How long a key takes from the KVM to the screen: on the board, from the evdev event's time to the frame that shows it; then by eye through the web page | Whether playing through the KVM feels playable | P4 |
+| M5-I4 | How long a key takes from the KVM to the screen: on the board, from the evdev event's time to the frame that shows it; then by eye through the web page | Whether playing through the KVM feels playable | P4. *Answered*, apart from by eye: on the board, 17–33 ms from the key event to its frame going on screen (mean 26), plus about 14 ms of scanout to the hedgehog's row; the KVM delivers a key in 58–89 ms, and a key shows in its snapshots after 157–404 ms (median 252). Most of the delay is the KVM's ([guide, 5.3](../console-on-board.md#53-how-long-a-key-takes-to-reach-the-screen)) |
 
 ## 6. Open questions
 

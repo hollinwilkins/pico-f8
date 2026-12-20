@@ -13,8 +13,7 @@ against a C model of the GPU (M1); the GPU in Calyx (M2) and the whole
 console with its RISC-V processor (M3) pass the same game in simulation;
 on the KV260 the GPU's frames reach HDMI at 60 fps (M4); and the game
 runs on the board's RISC-V processor in the FPGA, playable through the
-KVM's keyboard (M5, P1–P3). Next: long runs on the board (M5 P4), then
-sound (M6).
+KVM's keyboard (M5). Next: sound (M6).
 
 ## Building
 

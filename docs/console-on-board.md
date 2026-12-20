@@ -1,9 +1,9 @@
 # The pico-f8 console on the board: a guide for newcomers
 
-Status: covers milestone 5 P1–P3. The game runs on the CV32E40P in the
+Status: covers all of milestone 5. The game runs on the CV32E40P in the
 KV260's FPGA, draws with the GPU there, and shows on HDMI at 60 fps. It
-is playable with the KVM's keyboard. P4 is still to come: the long runs,
-and how long a key takes to reach the screen.
+is playable with the KVM's keyboard; how long a key takes to reach the
+screen is measured in 5.3, and a long run is in 7.3.
 The design and its reasons are in [milestone5.md](planning/milestone5.md).
 This guide explains how it works.
 
@@ -23,6 +23,7 @@ Contents
 - [5. Keys to buttons](#5-keys-to-buttons)
   - [5.1 Reading the keyboard](#51-reading-the-keyboard)
   - [5.2 Presses shorter than a frame](#52-presses-shorter-than-a-frame)
+  - [5.3 How long a key takes to reach the screen](#53-how-long-a-key-takes-to-reach-the-screen)
 - [6. `pf8-run`, step by step](#6-pf8-run-step-by-step)
 - [7. Testing](#7-testing)
   - [7.1 In simulation](#71-in-simulation)
@@ -179,8 +180,8 @@ screen.
 
 So a frame is on screen one tick after its own tick: between 17 and
 34 ms after a key press reaches the board, depending on where in the
-frame it arrives. The KVM adds its own delay on top (P4 measures the
-whole path, M5-I4).
+frame it arrives. The KVM adds much more on top
+([5.3](#53-how-long-a-key-takes-to-reach-the-screen)).
 
 ### 4.3 Replay: one frame at a time
 
@@ -230,6 +231,28 @@ kept for the next tick). The hardware does the clearing because only it
 knows exactly when the tick was. *Measured:* three 2 ms taps of the up
 arrow through the KVM moved the hedgehog up three rows.
 
+### 5.3 How long a key takes to reach the screen
+
+Investigation M5-I4. *Measured* (2026-12-20), in four parts:
+
+| Part | Time | How |
+|---|---|---|
+| KVM: the key request, to the key's event on the board | 58–89 ms, median 74 (15 keys) | `scripts/kvm-latency.py --arrival`: the key's evdev time stamp against the time the request was sent, the two clocks compared over one open ssh session (to within 2 ms) |
+| Board: the key event, to its frame going on screen | 17.1–33.2 ms, mean 25.9 (51 presses) | `pf8-run` follows each press: the tick that latches it, the FLIP after that tick, and `GPU_SHOWN` reaching that FLIP |
+| Scanout: the swap, to the hedgehog's row being sent | about 14 ms | Worked out: the picture starts 110 lines (2.4 ms) after the swap, and the bottom sidewalk is 520 lines (11.6 ms) further down |
+| Whole path: the key request, to a KVM snapshot showing the move | 157–404 ms, median 252 (12 trials) | `scripts/kvm-latency.py`: sends Left or Right and polls the KVM's snapshots, about 10 a second, until the sidewalk changes |
+
+The board's own part is about 40 ms from key to the hedgehog's row on
+screen, within what the design expects (one to two frames, plus
+scanout). The KVM's part is most of the rest: about 75 ms to deliver a
+key, and roughly 100 ms from HDMI to its snapshot (what is left once the
+other parts, and half the 95 ms between snapshots, are taken away). The
+KVM's video in a browser has its own buffering, which these numbers do
+not include.
+
+With a monitor and a USB keyboard plugged into the board, only the
+board's part would remain: about 25 to 45 ms.
+
 ## 6. `pf8-run`, step by step
 
 [`ps/pf8_run.c`](../ps/pf8_run.c), on the ARM side:
@@ -254,7 +277,8 @@ arrow through the KVM moved the hedgehog up three rows.
    second check that Linux's display driver has not taken the screen back
    (switching again if it has, as `pf8-video watch` does).
 7. On Esc, Ctrl-C or the game's exit: hold the CPU, let go of the
-   keyboard, print the frames run, and put Linux's console back
+   keyboard, print the frames run (and, after play, how long key presses
+   took to reach the screen), and put Linux's console back
    (`pf8-video restore`).
 
 Options: `--replay log` plays a recording; `--stop n` stops it once frame
@@ -331,6 +355,13 @@ Every one failed a test:
   console comes back with none of the keys typed into it.
 - M4's `pf8-play` still plays the whole trace at 60.00 fps with no late
   frames on the new design.
+- A long run, `scripts/board-soak.sh --console 1.85`: the whole log
+  replayed 364 times in 1 h 51 min, each at 59.93 to 59.99 frames a
+  second with no frame over 16 ms, and each last frame matching on HDMI.
+  The serial console was recorded throughout, with the kernel's console
+  messages turned up (`dmesg -n 8`): nothing. M4's one unexplained freeze
+  ([video guide, 11](video-hardware.md#11-the-whole-game-at-60-fps)) did
+  not happen again in the board's 3 ½ hours up.
 
 ## 8. Size and timing
 
@@ -412,3 +443,5 @@ replays on the board in a row ran clean.
 | [`ps/pf8_run.c`](../ps/pf8_run.c) | `pf8-run`, the console daemon |
 | [`ps/pf8_board.h`](../ps/pf8_board.h) | The registers, for the ARM side's programs |
 | [`hw/board/build.sh`](../hw/board/build.sh) | Builds and installs it all, now with the cart and the log |
+| [`scripts/kvm-latency.py`](../scripts/kvm-latency.py) | Times a key through the KVM: to the board, and to the KVM's picture |
+| [`scripts/board-soak.sh`](../scripts/board-soak.sh) | Long runs; `--console` replays through `pf8-run` |

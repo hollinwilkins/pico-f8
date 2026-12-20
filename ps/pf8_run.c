@@ -233,6 +233,10 @@ int main(int argc, char **argv)
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     if (kbd >= 0 && ioctl(kbd, EVIOCGRAB, 1) < 0) perror("pf8-run: grabbing the keyboard");
+    // Key events stamped by the monotonic clock, the one pf8b_now reads, so
+    // the time from a key to the screen can be measured (M5-I4).
+    int clock_id = CLOCK_MONOTONIC;
+    if (kbd >= 0 && ioctl(kbd, EVIOCSCLOCKID, &clock_id) < 0) perror("pf8-run: the keyboard's clock");
     uint32_t f0 = pf8b_rd(r, PF8B_FRAME);
     double t0 = pf8b_now(), t_watch = t0;
     pf8b_wr(r, PF8B_CONTROL, base | PF8B_CONTROL_RUN);
@@ -250,6 +254,21 @@ int main(int argc, char **argv)
     uint32_t tick_c = 0;
     double draw_total = 0, draw_worst = 0;
     long worst_k = 0, slow = 0;
+    // Keyboard: for each key press, the time from the key event to BUTTONS
+    // written, and to the frame that first saw it going on screen (M5-I4).
+    // A press written while FRAME is f is latched at tick f + 1. The game
+    // then draws that frame: the next FLIP after the tick is its frame
+    // (FLIPS need not equal FRAME: a tick that came while the game was
+    // starting up was skipped). It is on screen once GPU_SHOWN reaches that
+    // FLIP's number. While a press is followed, the loop does not sleep, so
+    // each step is seen within microseconds.
+    enum { PENDING = 16 };
+    double pend_t[PENDING];
+    uint32_t pend_tick[PENDING], pend_base[PENDING], pend_flip[PENDING];
+    int pend_state[PENDING];   // 0 waiting for the tick, 1 for the FLIP, 2 for the screen
+    int npend = 0;
+    long presses = 0;
+    double lat_total = 0, lat_min = 1e9, lat_max = 0, write_total = 0;
     while (!stop_now) {
         pump_text(r);
         exit_word = pf8b_rd(r, PF8B_EXIT);
@@ -307,8 +326,32 @@ int main(int argc, char **argv)
         // The keyboard. BUTTONS holds the keys down now; PRESSED adds each
         // press until the next tick, so a press shorter than a frame still
         // counts (milestone 5, 4.5).
+        if (npend) {
+            uint32_t frame = pf8b_rd(r, PF8B_FRAME), flips = pf8b_rd(r, PF8B_GPU_FLIPS);
+            uint32_t shown = pf8b_rd(r, PF8B_GPU_SHOWN);
+            double now = pf8b_now();
+            int keep = 0;
+            for (int i = 0; i < npend; i++) {
+                if (pend_state[i] == 0 && (int32_t)(frame - pend_tick[i]) >= 0) pend_base[i] = flips, pend_state[i] = 1;
+                else if (pend_state[i] == 1 && flips != pend_base[i]) pend_flip[i] = flips, pend_state[i] = 2;
+                if (pend_state[i] == 2 && (int32_t)(shown - pend_flip[i]) >= 0) {
+                    double ms = (now - pend_t[i]) * 1e3;
+                    lat_total += ms;
+                    if (ms < lat_min) lat_min = ms;
+                    if (ms > lat_max) lat_max = ms;
+                    presses++;
+                    continue;
+                }
+                pend_t[keep] = pend_t[i];
+                pend_tick[keep] = pend_tick[i];
+                pend_base[keep] = pend_base[i];
+                pend_flip[keep] = pend_flip[i];
+                pend_state[keep++] = pend_state[i];
+            }
+            npend = keep;
+        }
         struct pollfd pfd = {.fd = kbd, .events = POLLIN};
-        if (poll(&pfd, 1, 5) < 0 && errno != EINTR) break;
+        if (poll(&pfd, 1, npend ? 0 : 5) < 0 && errno != EINTR) break;
         struct input_event ev[64];
         ssize_t got = read(kbd, ev, sizeof ev);
         if (got < 0 && errno != EAGAIN && errno != EINTR) {
@@ -317,6 +360,7 @@ int main(int argc, char **argv)
         }
         int changed = 0, quit = 0;
         uint32_t pressed = 0;
+        double first_press = 0;
         for (ssize_t i = 0; got > 0 && i < got / (ssize_t)sizeof ev[0]; i++) {
             if (ev[i].type != EV_KEY || ev[i].code > KEY_MAX || ev[i].value == 2) continue;
             if (ev[i].code == KEY_ESC && ev[i].value == 1) quit = 1;
@@ -324,7 +368,10 @@ int main(int argc, char **argv)
             int b = key_button(ev[i].code);
             if (b < 0) continue;
             changed = 1;
-            if (ev[i].value == 1) pressed |= 1u << b;
+            if (ev[i].value == 1) {
+                if (!pressed) first_press = ev[i].input_event_sec + ev[i].input_event_usec * 1e-6;
+                pressed |= 1u << b;
+            }
         }
         if (quit) break;
         if (changed) {
@@ -333,6 +380,12 @@ int main(int argc, char **argv)
                 if (held_keys[c] && key_button(c) >= 0) held |= 1u << key_button(c);
             if (pressed) pf8b_wr(r, PF8B_PRESSED, pressed);
             pf8b_wr(r, PF8B_BUTTONS, held);
+            if (pressed && npend < PENDING) {
+                write_total += pf8b_now() - first_press;
+                pend_t[npend] = first_press;
+                pend_tick[npend] = pf8b_rd(r, PF8B_FRAME) + 1;
+                pend_state[npend++] = 0;
+            }
         }
     }
 
@@ -354,6 +407,10 @@ int main(int argc, char **argv)
     if (replay && k > 1)
         printf("pf8-run: each frame, from its tick to its FLIP done: mean %.2f ms, worst %.2f ms (frame %ld); "
                "%ld over 16 ms\n", draw_total / (k - 1), draw_worst, worst_k, slow);
+    if (presses)
+        printf("pf8-run: %ld key presses; from the key event to BUTTONS written: mean %.2f ms; "
+               "to its frame going on screen: mean %.1f ms, %.1f to %.1f ms\n",
+               presses, write_total / presses * 1e3, lat_total / presses, lat_min, lat_max);
     if (!replay && hold > 0) usleep((useconds_t)(hold * 1e6));
     if (!stay && !pf8b_restore()) return 1;
     return bad ? 3 : 0;
