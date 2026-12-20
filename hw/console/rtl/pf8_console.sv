@@ -52,7 +52,12 @@ module pf8_console (
     output logic [7:0]  debug_char,
     output logic        exit_valid,
     output logic [31:0] exit_code,
-    output logic [31:0] bad_access
+    output logic [31:0] bad_access,
+
+    // For measuring (pf8_mmio.sv): the core is waiting for the GPU's
+    // registers, or for the frame tick.
+    output logic        cpu_wait_gpu,
+    output logic        cpu_wait_frame
 );
     // ---- the CPU ---------------------------------------------------------------------
     // RV32IMF. The FPU's three pipeline stages are spread through it by our
@@ -124,7 +129,8 @@ module pf8_console (
         .gpu_cmd_push, .gpu_cmd_data, .gpu_cmd_full,
         .gpu_rb_pop, .gpu_rb_data, .gpu_rb_empty, .gpu_idle, .gpu_flips,
         .frame_fast, .frame_period, .frame, .buttons, .seed,
-        .debug_valid, .debug_char, .exit_valid, .exit_code, .bad_access);
+        .debug_valid, .debug_char, .exit_valid, .exit_code, .bad_access,
+        .cpu_wait_gpu, .cpu_wait_frame);
 
     // ---- the GPU, unchanged from M2 ------------------------------------------------------
     pf8_gpu gpu (

@@ -57,7 +57,13 @@ module pf8_mmio (
     output logic [7:0]  debug_char,
     output logic        exit_valid,
     output logic [31:0] exit_code,
-    output logic [31:0] bad_access
+    output logic [31:0] bad_access,
+
+    // What the core is waiting for this cycle, if anything, for measuring:
+    // a register of the GPU's (FIFO full, no read-back word yet), or the
+    // frame tick in FRAME_WAIT.
+    output logic        cpu_wait_gpu,
+    output logic        cpu_wait_frame
 );
     // Register numbers: byte offset / 4.
     localparam logic [3:0] R_GPU_CMD    = 4'h0;   // 0x00 write, waits while the FIFO is full
@@ -111,6 +117,9 @@ module pf8_mmio (
 
     // A bad access never waits.
     assign io_gnt = !ok || ready;
+
+    assign cpu_wait_frame = waiting && !tick;
+    assign cpu_wait_gpu   = io_req && ok && !ready && io_reg != R_FRAME_WAIT;
 
     logic accept, io_bad;
     assign accept = io_req && io_gnt;

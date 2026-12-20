@@ -54,6 +54,10 @@ function(console_game_test name frames)
 endfunction()
 console_game_test(console_game 120)
 set_tests_properties(console_game PROPERTIES LABELS console)
+# P5: the whole of M1's play-through, 948 frames, about 146 million cycles
+# (about seven minutes). Run with ctest --preset debug-long.
+console_game_test(console_game_full 948)
+set_tests_properties(console_game_full PROPERTIES LABELS "console;long" TIMEOUT 3600)
 
 # P4: a program that reads its own cart, and a cart the bench must refuse.
 set(cart_out "${CMAKE_CURRENT_BINARY_DIR}/cart.pf8")

@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed and reviewed; P1–P4 done, waiting for the owner's check-in. The check-in
+Status: designed and reviewed; P1–P5 done, waiting for the owner's check-in. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -103,7 +103,7 @@ written, and a check-in.
 | P2 the GPU and frame timing | Done: 8 tests pass; 9 more hardware mutations caught | `hw/console/`, `hw/gpu/tb/gpu_check.h` |
 | P3 the SDK on RISC-V and the game | Done: the first 120 frames match M1's hashes, in 53 s | `sdk/console/`, `cmake/Pf8Game.cmake`, `hw/console/tests/` |
 | P4 `.pf8` carts | Done: 6 cart tests pass, the game runs from its cart; 4 more mutations caught | `sdk/`, `tools/`, `hw/console/` |
-| P5 the whole game | Not started | `hw/console/tests/` |
+| P5 the whole game | Done: all 948 frames match M1's hashes; the busiest frame uses 10.9% of a 60 fps frame | `hw/console/tests/` |
 | P6 FPGA build check | Not started | `hw/console/fpga/` |
 
 ### 3.1 P1: the CPU, its RAM and the loader
@@ -216,6 +216,18 @@ unchanged. Beyond the plan:
 - `console_game_full` (label `long`): all 948 frames.
 - CPU and GPU cycles per frame, reported the way M2 reported the GPU's.
 - Guide: the numbers.
+
+Done. `console_game_full` (label `long`) plays all 948 frames, about 140
+million cycles, in six and a half minutes, and checks them against M1's
+hashes. The bench counts, per frame, the cycles the CPU runs, the cycles it
+waits for the GPU's registers and the cycles the GPU is busy; for that the
+console gained two outputs only a bench needs, `cpu_wait_gpu` and
+`cpu_wait_frame`. *Measured*: the CPU runs 5 972 cycles a frame on
+average, the GPU is busy 145 761, and the busiest frame takes 180 923 from
+tick to tick, 10.9% of a 60 fps frame at 100 MHz. The GPU's numbers are
+M2's to within 2 cycles. Both game tests now fail if a frame takes more than
+1 666 667 cycles (`--budget`). Details and a chart:
+[guide, 9.4](../console-hardware.md#94-what-a-frame-costs).
 
 ### 3.6 P6: FPGA build check
 

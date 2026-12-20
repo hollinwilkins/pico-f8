@@ -3,8 +3,9 @@
 Status: covers milestone 3's P1 (the CPU, the bus, program RAM, reset and
 loading, the start-up code) and P2 (the GPU, its registers, frame timing
 and buttons) and P3 (the SDK's console runtime, and the game running on
-the console) and P4 (`.pf8` carts and how they are loaded). The FPGA build
-(P6) is added when it is built. The design and its reasons are in
+the console) and P4 (`.pf8` carts and how they are loaded) and P5 (the
+whole game, and what a frame costs). The FPGA build (P6) is added when it
+is built. The design and its reasons are in
 [milestone3.md](planning/milestone3.md); the research behind it in
 [R7](research/r7-console-cpu.md). This guide explains how it works.
 
@@ -40,6 +41,7 @@ Contents
   - [9.1 The test bench](#91-the-test-bench)
   - [9.2 The test programs](#92-the-test-programs)
   - [9.3 Breaking it on purpose](#93-breaking-it-on-purpose)
+  - [9.4 What a frame costs](#94-what-a-frame-costs)
 - [Appendix A. Glossary](#appendix-a-glossary)
 - [Appendix B. Files](#appendix-b-files)
 
@@ -658,7 +660,7 @@ the whole console, built by Verilator:
 ```
 console_tb <cart.pf8 | program.bin> [-c cycles] [-s seed] [-b bad] [-x code]
            [-i input.log] [-n frames] [-f frames-out] [-w words-out] [-o out-prefix]
-           [--timed period] [--cart-first]
+           [--timed period] [--cart-first] [-v] [--stats file.csv] [--budget cycles]
 ```
 
 It resets the console the way [7](#7-reset-and-loading) describes, loads
@@ -692,8 +694,18 @@ A run passes if all of those match, the exit code is the expected one
 the GPU's idle flag never dropped without a new command word
 ([6.2](#62-frame-timing-and-buttons)). It fails at the cycle limit.
 
+**Measuring.** For each frame, from one tick to the next, the bench counts
+the cycles the CPU runs, the cycles it waits for the GPU's registers, and
+the cycles the GPU is busy ([9.4](#94-what-a-frame-costs)). It prints the
+averages and maxima at the end; `-v` prints every frame, and
+`--stats file.csv` writes them all to a file. `--budget n` fails the run
+if any frame takes more than `n` cycles from tick to tick.
+
 The bench knows nothing about the CPU's insides: like the loader on the
-board, it only uses the console's ports. Unlike R7's bench, which played
+board, it only uses the console's ports. (For measuring, the console has
+two outputs only a bench needs: `cpu_wait_gpu`, high while the core waits
+on `GPU_CMD` or `GPU_READ`, and `cpu_wait_frame`, high while it waits in
+`FRAME_WAIT`.) Unlike R7's bench, which played
 the part of memory itself, here the RAMs and bus are the real
 SystemVerilog.
 
@@ -715,7 +727,8 @@ Each returns its number of failed checks, and prints what failed.
 | `console_cart` | A program reads its own cart from the cart buffer: the magic as bytes, a halfword and a word; `pf8cart_check_loadable` run on the core itself; the entry point is `_start`; the `META` and `EXTRA` sections found and compared, byte for byte. The `EXTRA` section is 7 000 numbered lines (77 000 bytes), so the cart is over 64 KB and its end needs the cart buffer's top address bit. Last, a write to the cart buffer: counted as a bad access (`-b 1`), and the word is unchanged |
 | `console_cart_first` | The same, with the bench loading the cart buffer before program RAM |
 | `console_cart_refused` | The same cart with one byte of its code changed: the bench must refuse it (`bad checksum`, exit code 3) without running it |
-| `console_game` | The road-crossing game, from its cart, with M1's input log for 120 frames. Every frame is checked against the reference model, and afterwards all 120 against the frame hashes M1 stored, so the console plays exactly as the desktop did |
+| `console_game` | The road-crossing game, from its cart, with M1's input log for 120 frames. Every frame is checked against the reference model, and afterwards all 120 against the frame hashes M1 stored, so the console plays exactly as the desktop did. Every frame must also fit in 1 666 667 cycles, a sixtieth of a second at 100 MHz |
+| `console_game_full` | The same for all 948 frames of M1's log: about 140 million cycles, six and a half minutes. Labelled `long`: run it with `ctest --preset debug-long` |
 
 `console_frame_fast` and `console_frame_timed` run the same program; the
 seed tells it which mode to expect (0 for fast, otherwise the period).
@@ -802,6 +815,63 @@ by the cart's own; `--cart-first` loads the other way round, and
 `console_cart_first` runs the test that way. (One order alone cannot catch
 both leaks: whichever RAM is loaded last hides a leak into it.)
 
+### 9.4 What a frame costs
+
+`console_game_full` writes every frame's numbers to
+`build-debug/hw/console/tests/console_game_full.csv`, and
+[`scripts/frame-chart.py`](../scripts/frame-chart.py) draws them
+(*measured*):
+
+![Line chart of cycles per frame over frames 0 to 946. GPU busy is about 179 000 cycles on the title screen (frames 0 to 39), drops to about 140 000 while playing (frames 40 to 850) and goes back up to about 178 000 for the game-over screen. CPU running stays near 6 000 throughout](img/console-cycles.svg)
+
+| Per frame, frames 0 to 946 | Average | Max |
+|---|---|---|
+| Tick to tick (the whole frame) | 147 246 | 180 923 |
+| GPU busy | 145 761 | 179 581 |
+| CPU running | 5 972 | 7 337 |
+| CPU waiting for the GPU's registers | 1 | 22 |
+
+Before frame 0, start-up (loading the program, uploading the sprite sheet,
+map and font to the GPU, `pf8_init`) takes 175 609 cycles. The 948th frame
+is shown but not measured: the run stops at its `FLIP`, before the next
+tick.
+
+What the numbers say:
+
+- **The GPU does nearly all the work.** The CPU runs for about 4% of each
+  frame; the rest of the time it waits in `FRAME_WAIT` for the GPU to
+  finish drawing. The title and game-over screens cost the GPU about
+  35 000 cycles more than play: their text panels cover a large part of
+  the screen.
+- **The CPU almost never waits for the GPU.** In the whole game it spends
+  1 012 cycles waiting on `GPU_CMD` or `GPU_READ`, in 46 frames. A frame
+  sends about 184 command words on average, and the command FIFO holds
+  512, so sending should never wait; the waits are most likely the reads
+  (the game reads back 92 words in all, which would be two in each of
+  those 46 frames). *From Claude*: the bench does not count the two kinds
+  of wait separately.
+- **Tick to tick is the GPU's time plus about 1 500 cycles.** At each tick
+  the game runs `pf8_update` before `pf8_draw` sends its first command
+  word, and the GPU has nothing to do until then.
+- **The GPU's numbers are M2's.** The busiest frame keeps the GPU busy for
+  179 581 cycles, exactly what M2 measured when its bench fed the GPU the
+  recorded words ([GPU guide, 6.15](gpu-hardware.md#615-where-the-cycles-go)), and the averages agree
+  within 2 cycles. A real CPU sending the words changes nothing for the
+  GPU.
+- **The CPU matches R7.** R7 measured 5 931 cycles a frame on average for
+  the first 120 frames with the same three-stage FPU; with the real bus,
+  registers and GPU, `console_game` measures 5 951.
+- **Lots of room.** At 100 MHz a frame at 60 frames a second has
+  1 666 667 cycles; the busiest uses 180 923, 10.9%. Even at the 50 MHz
+  fallback ([milestone3.md, M3-Q5](planning/milestone3.md#2-decisions-this-milestone-starts-from))
+  it would be 21.7%. Both game tests run with `--budget 1666667`, so a
+  frame that grew past a sixtieth of a second would fail them.
+
+In all, the 947 measured frames take 139 442 249 cycles: 1.4 seconds of
+the console's time at 100 MHz, for a game that plays for 15.8 seconds. The
+simulation runs about 358 000 cycles a second, so the test takes six and
+a half minutes; R7 had estimated nine to ten.
+
 ## Appendix A. Glossary
 
 - **Accepted** (OBI): a request at a clock edge where `req` and `gnt` are
@@ -853,6 +923,7 @@ both leaks: whichever RAM is loaded last hides a leak into it.)
 | `cmake/Pf8Game.cmake` | Builds each game for the desktop and, with the RISC-V compiler, for the console |
 | `hw/console/tests/game.cmake` | Runs the game test and checks the frames against M1's hashes |
 | `cmake/RiscV.cmake` | Finds the RISC-V compiler; builds programs |
+| `scripts/frame-chart.py` | Draws the chart in [9.4](#94-what-a-frame-costs) from the bench's `--stats` file |
 | `sdk/include/pf8cart.h`, `sdk/src/pf8cart.c` | The cart format and its checks, shared by every reader |
 | `tools/pf8cart.c` | The cart tool: `build` and `info` |
 | `tools/pf8asset.c` | Turns the sprite PNG, map and flags into raw files for carts |

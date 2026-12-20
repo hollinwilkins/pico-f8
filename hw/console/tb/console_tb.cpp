@@ -21,6 +21,10 @@
 //   --timed n     timed frame ticks, one every n cycles (default: fast mode)
 //   --cart-first  load the cart buffer before program RAM (a loader test:
 //                 a RAM load that leaks into the cart buffer then shows)
+//   -v            print each frame's cycles (see below)
+//   --stats file  write each frame's cycles to a CSV file
+//   --budget n    fail if a frame takes more than n cycles, tick to tick
+//                 (fast mode; 1 666 667 is 60 frames a second at 100 MHz)
 //   -t vcd a b    write a waveform of cycles [a, b) (needs a --trace build)
 //
 // Checks, against the reference model fed the same command words:
@@ -28,6 +32,13 @@
 //   - each read-back word, as the CPU takes it;
 //   - in fast mode, at every frame tick (the GPU is idle then): everything,
 //     VRAM included (gpu_check.h);
+//
+// Measures, for each frame (from one tick to the next; in fast mode that is
+// as long as the frame needs, since the tick comes as soon as the CPU and
+// the GPU have both finished): the cycles the CPU runs, the cycles it waits
+// for the GPU's registers (FIFO full, read-back word not there yet), and
+// the cycles the GPU is busy. The CPU's run and wait cycles and its wait
+// for the tick add up to the whole frame.
 //   - at the end, once the GPU is idle: everything.
 // The run passes if those all match, the program writes the expected exit
 // code (or -n frames are shown) and the number of bad accesses is as
@@ -61,7 +72,8 @@ static void usage(const char *argv0)
 {
     fprintf(stderr,
             "usage: %s <cart.pf8 | program.bin> [-c cycles] [-s seed] [-b bad] [-x code] [-i input.log] [-n frames]\n"
-            "       [-f frames-out] [-w words-out] [-o out-prefix] [--timed period] [--cart-first] [-t vcd from to]\n",
+            "       [-f frames-out] [-w words-out] [-o out-prefix] [--timed period] [--cart-first] [-t vcd from to]\n"
+            "       [-v] [--stats file.csv] [--budget cycles]\n",
             argv0);
 }
 
@@ -70,7 +82,9 @@ int main(int argc, char **argv)
     const char *prog = nullptr, *trace = nullptr, *log_path = nullptr, *frames_path = nullptr;
     const char *words_path = nullptr, *out_prefix = nullptr;
     long max_cycles = 50'000'000, trace_from = 0, trace_to = 0, max_frames = -1, timed = 0;
-    bool cart_first = false;
+    bool cart_first = false, verbose = false;
+    const char *stats_path = nullptr;
+    long budget = 0;
     uint32_t want_bad = 0, want_code = 0;
     long seed = -1;
     for (int i = 1; i < argc; i++) {
@@ -87,6 +101,9 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-o") && more) out_prefix = argv[++i];
         else if (!strcmp(a, "--timed") && more) timed = atol(argv[++i]);
         else if (!strcmp(a, "--cart-first")) cart_first = true;
+        else if (!strcmp(a, "-v")) verbose = true;
+        else if (!strcmp(a, "--stats") && more) stats_path = argv[++i];
+        else if (!strcmp(a, "--budget") && more) budget = atol(argv[++i]);
         else if (!strcmp(a, "-t") && i + 3 < argc) {
             trace = argv[++i];
             trace_from = atol(argv[++i]);
@@ -203,6 +220,9 @@ int main(int argc, char **argv)
     // never drops again without a new command word; check it on every cycle.
     bool was_idle = false, pushed = false;
     long idle_glitches = 0;
+    // This frame's cycles so far (counted once the core runs).
+    bool measuring = false;
+    long f_run = 0, f_wait_gpu = 0, f_gpu_busy = 0;
     auto cycle = [&] {
         // Buttons for the frame that starts at the next tick.
         uint32_t fr = t.frame;
@@ -223,6 +243,11 @@ int main(int argc, char **argv)
         cyc++;
         if (t.rst_n && was_idle && !t.gpu_idle && !pushed) idle_glitches++;
         was_idle = t.gpu_idle;
+        if (measuring) {
+            f_run += !t.cpu_wait_gpu && !t.cpu_wait_frame;
+            f_wait_gpu += t.cpu_wait_gpu;
+            f_gpu_busy += !t.gpu_idle;
+        }
     };
 
     // ---- reset and load ------------------------------------------------------------------------
@@ -278,6 +303,7 @@ int main(int argc, char **argv)
     t.seed = (uint32_t)seed;
     t.boot_addr = entry;
     t.run = 1;
+    measuring = true;
     const long load_cycles = cyc;
 
     // The GPU's power-on state: it sets its draw state and palette after reset.
@@ -287,7 +313,21 @@ int main(int argc, char **argv)
     auto start = std::chrono::steady_clock::now();
     bool exited = false, frames_done = false;
     uint32_t code = 0, flips = 0, frame = t.frame;
-    long ticks = 0, tick_last = 0, tick_max = 0, tick_total = 0;   // ticks seen while the program runs
+    long ticks = 0, tick_last = 0;   // ticks seen while the program runs
+    // Per frame, from one tick to the next: tick to tick, CPU running, CPU
+    // waiting for the GPU, GPU busy. Start-up is load to the first tick.
+    struct Stat { long sum = 0, max = 0; void add(long v) { sum += v; if (v > max) max = v; } };
+    Stat st_total, st_run, st_wait_gpu, st_gpu_busy;
+    long startup = 0, over_budget = 0;
+    FILE *stats_out = nullptr;
+    if (stats_path) {
+        stats_out = fopen(stats_path, "w");
+        if (!stats_out) {
+            perror(stats_path);
+            return 2;
+        }
+        fprintf(stats_out, "frame,cycles,cpu_run,cpu_wait_gpu,gpu_busy\n");
+    }
     // The GPU has just shown a frame: check it, save it.
     auto shown = [&] {
         flips = t.gpu_flips;
@@ -309,12 +349,27 @@ int main(int argc, char **argv)
         }
         if (t.frame != frame) {       // a frame tick
             frame = t.frame;
-            if (ticks++) {            // time from the previous tick
-                long c = cyc - tick_last;
-                tick_total += c;
-                if (c > tick_max) tick_max = c;
+            long c = cyc - tick_last;
+            if (ticks == 0) {
+                startup = cyc - load_cycles;
+            } else {                  // frame ticks-1 ran from the previous tick to this one
+                long n = ticks - 1;
+                st_total.add(c);
+                st_run.add(f_run);
+                st_wait_gpu.add(f_wait_gpu);
+                st_gpu_busy.add(f_gpu_busy);
+                if (verbose)
+                    printf("frame %ld: %ld cycles; CPU runs %ld, waits for the GPU %ld; GPU busy %ld\n", n, c,
+                           f_run, f_wait_gpu, f_gpu_busy);
+                if (stats_out) fprintf(stats_out, "%ld,%ld,%ld,%ld,%ld\n", n, c, f_run, f_wait_gpu, f_gpu_busy);
+                if (budget && t.frame_fast && c > budget) {
+                    if (!over_budget) printf("FAIL: frame %ld took %ld cycles, over the budget of %ld\n", n, c, budget);
+                    over_budget++;
+                }
             }
+            ticks++;
             tick_last = cyc;
+            f_run = f_wait_gpu = f_gpu_busy = 0;
             char when[48];
             snprintf(when, sizeof when, "tick %u", frame);
             if (t.frame_fast && !gpu_check::compare_all(view(), feeder, when, out_prefix)) ok = false;
@@ -349,14 +404,25 @@ int main(int argc, char **argv)
     printf("program %zu bytes, %ld cycles, %u frames shown, %ld GPU words, %ld read-back words, "
            "%u bad accesses; %.0f cycles/s\n",
            bytes, ran, flips, gpu_words, feeder.rb_words, bad, ran / (secs > 0 ? secs : 1));
-    if (ticks > 1)
-        printf("%ld frame ticks; cycles between them: average %ld, max %ld\n", ticks, tick_total / (ticks - 1),
-               tick_max);
+    if (stats_out) fclose(stats_out);
+    if (ticks > 0) printf("start-up (load to the first tick): %ld cycles\n", startup);
+    if (ticks > 1) {
+        long n = ticks - 1;
+        auto line = [&](const char *what, const Stat &x) {
+            printf("  %-22s avg %8ld   max %8ld\n", what, x.sum / n, x.max);
+        };
+        printf("%ld frames, cycles per frame:\n", n);
+        line("tick to tick", st_total);
+        line("CPU running", st_run);
+        line("CPU waiting for GPU", st_wait_gpu);
+        line("GPU busy", st_gpu_busy);
+    }
+    if (over_budget) printf("FAIL: %ld frames over the budget\n", over_budget);
     if (idle_glitches) {
         printf("FAIL: the GPU's idle flag dropped %ld times with no new command word\n", idle_glitches);
         ok = false;
     }
-    bool pass = ok && bad == want_bad;
+    bool pass = ok && bad == want_bad && !over_budget;
     if (!ok) printf("FAIL: the GPU and the reference model differ (above)\n");
     if (frames_done) {
         printf("%ld frames shown\n", max_frames);
