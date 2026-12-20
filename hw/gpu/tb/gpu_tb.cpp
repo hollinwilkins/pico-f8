@@ -333,5 +333,6 @@ int main(int argc, char **argv)
         std::printf("busy cycles per frame: avg %ld, max %ld (FLIP avg %ld, max %ld)\n",
                     (b.busy - start_busy) / frames, max_frame, flip_total / frames, flip_max);
     }
+    std::printf("%ld cycles simulated, %ld of them busy\n", b.cycles, b.busy);
     return 0;
 }

@@ -1,9 +1,9 @@
 # The pico-f8 GPU hardware: a guide for newcomers
 
-Status: covers milestone 2's first four phases: the command reader,
+Status: covers milestone 2's first five phases: the command reader,
 `RESET`, `CLS` and `FLIP` (P1); the draw state and rectangles (P2); reading
-and writing VRAM (P3); sprites, text and the map (P4). Later phases add
-their parts to this guide. The design and
+and writing VRAM (P3); sprites, text and the map (P4); random and malformed
+commands (P5). Later phases add their parts to this guide. The design and
 its reasons are in [milestone2.md](planning/milestone2.md); this guide
 explains how the hardware works, for a reader who has written software but
 never hardware.
@@ -1011,7 +1011,34 @@ The traces so far:
 | `map` | A screenful; blocks running off the map's edges or starting left of it; sizes of 0 and less; the whole map mostly off the screen; each layer mask bit; the camera, transparency and the draw palette |
 | `draw_random` | 6 frames of 50 random drawing commands each: sprites, text, map, rectangles and draw-state changes |
 | `costs` | Not a check of anything new: each frame does one kind of drawing, so `-v` measures it ([6.15](#615-where-the-cycles-go)) |
+| `fuzz_1` … `fuzz_100` | Random commands, one trace per seed: see [below](#random-traces) |
 | `vram_read` with `-r 40` (test `gpu_vram_read_slow`) | The same, with the bench reading only every 40 cycles, so the read-back FIFO fills and the GPU must wait |
+
+#### Random traces
+
+Hand-written traces test the cases someone thought of. Random traces test
+the rest. `fuzz_<seed>` is 8 frames of 150 commands chosen by a
+pseudo-random generator started from the seed, so the same seed always
+gives the same trace, and a failure can be rerun.
+
+- Most commands are well formed, with random flags and arguments.
+  Coordinates are usually near the screen, sometimes at the 16-bit
+  extremes; sprite blocks are usually small, sometimes 255 × 255.
+- About 1 in 20 is malformed: a random opcode, argument count and
+  arguments.
+- About 1 in 20 reads or writes VRAM, with lengths that fit, lengths
+  exactly one byte too long, and random ones.
+
+Because the reference model decides what is right, a random trace needs no
+expected answer: the GPU only has to agree with the model.
+
+Boundary values must be common for this to work. At first, a `VRAM_READ`
+exactly one byte too long was rare, and a GPU that allowed 4 097 bytes
+passed every seed. Now half of the too-long reads are exactly one over.
+
+Seeds 1–4 run on every build; 5–100 are labelled `long`
+([7.3](#73-running-the-tests)). Those four seeds alone catch all 16 bugs
+tried against them ([7.2](#72-the-lockstep-test-bench)).
 
 ### 7.2 The lockstep test bench
 
@@ -1069,6 +1096,11 @@ the tests run, then the bugs taken out again:
 | `MAP` draws sprite 0 (empty cells) | `map`, `draw_random` |
 | `MAP` ignores the layer mask | `map`, `draw_random` |
 
+Then 16 bugs were tried against only the four quick random seeds
+(`fuzz_1` to `fuzz_4`), with no hand-written trace: 14 from the table
+above, and two new ones (`VRAM_WRITE` accepting a single argument word,
+and its length check allowing one byte too many). All 16 were caught.
+
 One bug that was tried did *not* fail any test: driving `rb_push` high
 without checking `rb_full`. That is not a bug, because the FIFO ignores a
 push while full ([6.14](#614-vram_read-bytes-into-the-read-back-fifo)).
@@ -1083,17 +1115,23 @@ cmake --build --preset debug
 ctest --preset debug -L gpu        # only the GPU tests
 ```
 
-Each test is named `gpu_<trace>`. To see the cycle counts, run one by hand:
+Each test is named `gpu_<trace>`. The 96 random seeds labelled `long` are
+skipped by `ctest --preset debug`; run them with
+`ctest --preset debug-long` (about 30 s on 8 cores). To see the cycle counts, run one by hand:
 
 ```sh
 build-debug/hw/gpu/gpu_tb_obj/gpu_tb build-debug/hw/gpu/traces/cls.trace
 ```
 
 ```
-power-on: 8 cycles
-16 frames match, 0 errors counted
+power-on: 9 cycles
+16 frames match, 0 read-back words match, 0 errors counted
 busy cycles per frame: avg 40993, max 40993 (FLIP avg 24593, max 24593)
+655931 cycles simulated, 655896 of them busy
 ```
+
+The last line counts every simulated cycle, busy or idle; the bench is
+idle only while it hands the GPU its next words.
 
 Options: `-n <frames>` stops after that many `FLIP`s; `-o <prefix>` names
 the files written on a failure; `-f <file>` writes every frame the GPU
@@ -1137,7 +1175,6 @@ build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.ref.frames 0 ref.png 
 Each phase adds its part to this guide
 ([milestone2.md 3](planning/milestone2.md#3-phases)):
 
-- P5: random command streams.
 - P6: the whole game, frame by frame.
 - P7: the FPGA build: how big the GPU is, and how fast it can run.
 

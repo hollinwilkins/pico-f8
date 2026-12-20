@@ -85,6 +85,25 @@ static void plot_sprite(pf8ref *g, int x, int y, int src)
     plot(g, x, y, src);
 }
 
+// The drawing loops below visit only the part of a shape that plot() could
+// draw: the clip rectangle, moved by the camera. Skipping the rest changes
+// no pixel, and keeps a command with 16-bit corners from taking billions of
+// steps. Each loop's range is [lo, hi] clamped to [*from, *to].
+static int max_int(int a, int b) { return a > b ? a : b; }
+static int min_int(int a, int b) { return a < b ? a : b; }
+
+static void visible_x(const pf8ref *g, int *from, int *to)
+{
+    *from = max_int(*from, g->clip_x0 + g->camera_x);
+    *to = min_int(*to, g->clip_x1 + g->camera_x);
+}
+
+static void visible_y(const pf8ref *g, int *from, int *to)
+{
+    *from = max_int(*from, g->clip_y0 + g->camera_y);
+    *to = min_int(*to, g->clip_y1 + g->camera_y);
+}
+
 // ---- commands ------------------------------------------------------------
 
 static void cmd_cls(pf8ref *g, int col)
@@ -110,8 +129,11 @@ static void cmd_rect(pf8ref *g, uint32_t p0, uint32_t p1, int col, bool fill)
     int x1 = PF8G_CMD_X(p1), y1 = PF8G_CMD_Y(p1);
     order(&x0, &x1);
     order(&y0, &y1);
-    for (int y = y0; y <= y1; y++)
-        for (int x = x0; x <= x1; x++)
+    int xa = x0, xb = x1, ya = y0, yb = y1;  // the visible part; edges still from x0..y1
+    visible_x(g, &xa, &xb);
+    visible_y(g, &ya, &yb);
+    for (int y = ya; y <= yb; y++)
+        for (int x = xa; x <= xb; x++)
             if (fill || y == y0 || y == y1 || x == x0 || x == x1) plot(g, x, y, col);
 }
 
@@ -120,8 +142,11 @@ static void draw_sprite(pf8ref *g, int n, int w, int h, int x, int y, bool flip_
 {
     int sheet_x = (n % 16) * 8, sheet_y = (n / 16) * 8;  // R1-U7
     int pw = w * 8, ph = h * 8;
-    for (int dy = 0; dy < ph; dy++) {
-        for (int dx = 0; dx < pw; dx++) {
+    int xa = x, xb = x + pw - 1, ya = y, yb = y + ph - 1;  // visible screen columns and rows
+    visible_x(g, &xa, &xb);
+    visible_y(g, &ya, &yb);
+    for (int dy = ya - y; dy <= yb - y; dy++) {
+        for (int dx = xa - x; dx <= xb - x; dx++) {
             int sx = sheet_x + (flip_x ? pw - 1 - dx : dx);
             int sy = sheet_y + (flip_y ? ph - 1 - dy : dy);
             if (sx >= 128 || sy >= 128) continue;  // off the sheet
@@ -141,10 +166,10 @@ static void cmd_map(pf8ref *g, uint32_t layers, uint32_t cell, uint32_t size, ui
     int cx0 = PF8G_CMD_X(cell), cy0 = PF8G_CMD_Y(cell);
     int cw = PF8G_CMD_X(size), ch = PF8G_CMD_Y(size);
     int sx = PF8G_CMD_X(xy), sy = PF8G_CMD_Y(xy);
-    for (int j = 0; j < ch; j++) {
-        for (int i = 0; i < cw; i++) {
+    // Only cells inside the map: at most 128 x 32, whatever the size.
+    for (int j = max_int(0, -cy0); j < min_int(ch, PF8G_MAP_HEIGHT - cy0); j++) {
+        for (int i = max_int(0, -cx0); i < min_int(cw, PF8G_MAP_WIDTH - cx0); i++) {
             int cx = cx0 + i, cy = cy0 + j;
-            if (cx < 0 || cy < 0 || cx >= PF8G_MAP_WIDTH || cy >= PF8G_MAP_HEIGHT) continue;
             int n = g->vram[PF8G_MAP_BASE + cy * PF8G_MAP_WIDTH + cx];
             if (n == 0) continue;  // sprite 0 means an empty cell
             if (layers && !(g->vram[PF8G_FLAGS_BASE + n] & layers)) continue;

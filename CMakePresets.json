@@ -23,8 +23,12 @@
         { "name": "release", "configurePreset": "release" }
     ],
     "testPresets": [
-        { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
-        { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } }
+        { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true },
+          "filter": { "exclude": { "label": "long" } } },
+        { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true },
+          "filter": { "exclude": { "label": "long" } } },
+        { "name": "debug-long", "configurePreset": "debug", "output": { "outputOnFailure": true },
+          "filter": { "include": { "label": "long" } }, "execution": { "jobs": 8 } }
     ],
     "workflowPresets": [{
         "name": "debug",

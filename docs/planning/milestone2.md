@@ -1,6 +1,6 @@
 # Milestone 2: the GPU subset in simulation
 
-Status: designed and reviewed; P1–P4 done. Research doc
+Status: designed and reviewed; P1–P5 done. Research doc
 [R6](../research/r6-gpu-building-blocks.md) came first (*from user*); this
 design follows from it. M2-I4 waits for Vivado. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -98,7 +98,7 @@ In order. Each phase ends with tests that pass against the reference model.
 | P2 draw state and rectangles | Done: 9 traces match | `hw/gpu/` |
 | P3 `VRAM_WRITE` and `VRAM_READ` | Done: 13 tests match; read limit (M2-Q1) added | `hw/gpu/` |
 | P4 sprites, text and the map | Done: 17 traces match; 9 mutations caught | `hw/gpu/`, `cmake/check_calyx_sv.py` |
-| P5 random and malformed commands | Not started | |
+| P5 random and malformed commands | Done: 100 random seeds match (4 every build, 96 labelled `long`); the 4 alone catch all 16 mutations tried | `hw/gpu/tests/traces.c`, `refmodel/pf8ref.c` |
 | P6 the whole game | Not started | |
 | P7 FPGA build check | Not started; Vivado 2026.2 installed | |
 
@@ -165,6 +165,33 @@ Changed in P4 (*from Claude, tentative*):
 - Malformed commands: unknown opcodes, wrong argument counts, `VRAM_WRITE`
   lengths longer than their data. The GPU skips them and counts an error,
   like the reference model ([4.2](#42-reading-commands)).
+
+Changed in P5 (*from Claude, tentative*):
+
+- **One trace per seed, `fuzz_<seed>`:** 8 frames of 150 commands. About
+  1 in 20 is malformed: a random opcode (a known one 3 times in 4), a
+  random argument count (0–4, sometimes up to 255) and random arguments.
+  About 1 in 20 is a `VRAM_WRITE` or `VRAM_READ` with a random address and
+  a length that fits, doesn't fit by exactly one byte, or is random. The
+  rest are well-formed drawing and draw-state commands with random flags,
+  their coordinates mostly near the screen and sometimes at the 16-bit
+  extremes. Commands go out as raw words, not through the SDK, so flag
+  bits and argument values the SDK would never send are tested too.
+- **Boundary values are common, not rare.** At first a `VRAM_READ` 1 byte
+  over the limit was 1 in 100 of the too-long ones, and a GPU that allowed
+  4 097 bytes passed. Now half of the too-long lengths are exactly one
+  over, for both VRAM commands.
+- **The reference model clips before it loops.** It used to visit every
+  pixel a command names and drop the off-screen ones one at a time: a
+  random `RECT` from −32 768 to 32 767 is 4 billion steps, and one fuzz
+  seed took 84 s. Its rectangle, sprite and map loops now cover only the
+  visible part (the clip rectangle moved by the camera) and only cells
+  inside the map. No pixel changes; a seed takes 2 s. The model's
+  `stat_pixels_tested` now counts on-screen pixels only, closer to what the
+  hardware visits; M1's and R6's `pf8trace` numbers were measured before
+  this and count a few more.
+- **Long tests are opt-in.** `ctest --preset debug` (and `release`) skips
+  tests labelled `long`; `ctest --preset debug-long` runs only those.
 
 ### 3.6 P6: the whole game
 
@@ -399,7 +426,8 @@ to keep up to date:
 every build runs the small traces, a few random seeds and the game's first
 120 frames, which should take well under a minute together. The whole
 948-frame play-through and many random seeds carry a `long` label and run on
-request with `ctest -L long`.
+request with `ctest --preset debug-long` (*measured* in P5: the 26 every-build
+tests take 16 s, the 96 long fuzz seeds 26 s on 8 cores).
 
 ### 4.8 Files and build
 

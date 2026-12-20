@@ -30,14 +30,22 @@ set(trace_names flip_empty cls reset malformed
     rect rect_clip camera palette rect_random
     vram_write vram_bad vram_read
     spr glyph map draw_random costs)
+# Random traces (P5): fuzz_1 ... fuzz_<gpu_fuzz_seeds>. The first
+# gpu_fuzz_quick run on every build; the rest are labelled long and run with
+# ctest -L long.
+set(gpu_fuzz_seeds 100)
+set(gpu_fuzz_quick 4)
 set(trace_files "")
 foreach(t ${trace_names})
     list(APPEND trace_files "${trace_dir}/${t}.trace")
 endforeach()
+foreach(seed RANGE 1 ${gpu_fuzz_seeds})
+    list(APPEND trace_files "${trace_dir}/fuzz_${seed}.trace")
+endforeach()
 add_custom_command(
     OUTPUT ${trace_files}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${trace_dir}"
-    COMMAND gpu_traces "${trace_dir}"
+    COMMAND gpu_traces "${trace_dir}" ${gpu_fuzz_seeds}
     DEPENDS gpu_traces
     COMMENT "Writing GPU test traces")
 add_custom_target(gpu_trace_files ALL DEPENDS ${trace_files})
@@ -46,6 +54,16 @@ foreach(t ${trace_names})
     add_test(NAME gpu_${t}
         COMMAND "${gpu_tb_EXE}" "${trace_dir}/${t}.trace" -o "${CMAKE_CURRENT_BINARY_DIR}/fail_${t}")
     set_tests_properties(gpu_${t} PROPERTIES LABELS gpu)
+endforeach()
+
+foreach(seed RANGE 1 ${gpu_fuzz_seeds})
+    add_test(NAME gpu_fuzz_${seed}
+        COMMAND "${gpu_tb_EXE}" "${trace_dir}/fuzz_${seed}.trace" -o "${CMAKE_CURRENT_BINARY_DIR}/fail_fuzz_${seed}")
+    if(seed GREATER gpu_fuzz_quick)
+        set_tests_properties(gpu_fuzz_${seed} PROPERTIES LABELS "gpu;long")
+    else()
+        set_tests_properties(gpu_fuzz_${seed} PROPERTIES LABELS gpu)
+    endif()
 endforeach()
 
 # The same reads with the "CPU" reading slowly, so the read-back FIFO fills

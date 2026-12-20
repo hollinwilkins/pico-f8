@@ -516,6 +516,129 @@ static void t_costs(void)
     pf8g_flip();                                     // frame 7: a screenful of text (32 x 21)
 }
 
+// ---- P5: random and malformed commands ---------------------------------------------
+
+// fuzz_<seed>: 8 frames of 150 random commands each. Most are well formed,
+// with random flags and arguments drawn from values that find edge cases;
+// about 1 in 20 is malformed (a random opcode, argument count or both).
+// Written with raw(), not the SDK, so flag bits the SDK always clears and
+// argument values it would never send get through too.
+
+static uint32_t rnd32(void) { return (uint32_t)rnd(0x10000) << 16 | (uint32_t)rnd(0x10000); }
+
+static int coord(void)  // a signed 16-bit coordinate: mostly near the screen, sometimes extreme
+{
+    switch (rnd(8)) {
+    case 0: return -32768 + rnd(16);
+    case 1: return 32767 - rnd(16);
+    case 2: return (int16_t)rnd(0x10000);
+    default: return rnd(170) - 20;
+    }
+}
+
+static uint32_t xy(void) { return PF8G_CMD_XY(coord(), coord()); }
+
+static void send(uint32_t op, uint32_t count, uint32_t flags, const uint32_t *args)
+{
+    pf8_port_gpu_write(PF8G_CMD_HEADER(op, count, flags));
+    for (uint32_t i = 0; i < count; i++) pf8_port_gpu_write(args[i]);
+}
+
+static const uint8_t known_ops[] = {
+    PF8G_OP_RESET, PF8G_OP_CLS, PF8G_OP_CAMERA, PF8G_OP_SET_COLOR, PF8G_OP_PAL, PF8G_OP_PAL_RESET,
+    PF8G_OP_PALT, PF8G_OP_RECT, PF8G_OP_RECTFILL, PF8G_OP_SPR, PF8G_OP_MAP, PF8G_OP_GLYPH,
+    PF8G_OP_VRAM_WRITE, PF8G_OP_VRAM_READ, PF8G_OP_FLIP,
+};
+
+static void fuzz_malformed(void)
+{
+    static uint32_t a[PF8G_CMD_MAX_ARGS];
+    uint32_t op = rnd(4) ? known_ops[rnd(sizeof known_ops)] : (uint32_t)rnd(256);
+    uint32_t count = rnd(8) ? (uint32_t)rnd(5) : (uint32_t)rnd(256);
+    for (uint32_t i = 0; i < count; i++) a[i] = rnd32();
+    send(op, count, (uint32_t)rnd(0x10000), a);   // sometimes well formed by chance: fine
+}
+
+static void fuzz_vram_write(void)
+{
+    static uint32_t a[2 + 8];
+    uint32_t words = (uint32_t)rnd(9);
+    a[0] = rnd(4) ? (uint32_t)rnd(0x10000) : rnd32();             // address bits above 16 are ignored
+    switch (rnd(4)) {
+    case 0: a[1] = words * 4 + 1 + (rnd(2) ? 0u : (uint32_t)rnd(8)); break;  // longer than its data: an error
+    case 1: a[1] = rnd32(); break;
+    default: a[1] = words * 4 - (words ? (uint32_t)rnd(4) : 0); break;
+    }
+    for (uint32_t i = 0; i < words; i++) a[2 + i] = rnd32();
+    send(PF8G_OP_VRAM_WRITE, 2 + words, (uint32_t)rnd(0x10000), a);
+}
+
+static void fuzz_vram_read(void)
+{
+    uint32_t a[2];
+    a[0] = rnd(4) ? (uint32_t)rnd(0x10000) : rnd32();
+    switch (rnd(8)) {
+    case 0: a[1] = PF8G_VRAM_READ_MAX - (uint32_t)rnd(4); break;   // the largest
+    case 1: a[1] = PF8G_VRAM_READ_MAX + 1 + (rnd(2) ? 0u : (uint32_t)rnd(100)); break;  // too long: an error
+    case 2: a[1] = rnd32(); break;
+    default: a[1] = (uint32_t)rnd(40); break;
+    }
+    send(PF8G_OP_VRAM_READ, 2, (uint32_t)rnd(0x10000), a);
+}
+
+static void fuzz_command(void)
+{
+    uint32_t a[3], flags = (uint32_t)rnd(0x10000);
+    int r = rnd(100);
+    if (r < 5) {
+        fuzz_malformed();
+    } else if (r < 8) {
+        fuzz_vram_write();
+    } else if (r < 10) {
+        fuzz_vram_read();
+    } else if (r < 12) {
+        send(rnd(3) ? PF8G_OP_CLS : PF8G_OP_FLIP, 0, flags, NULL);
+    } else if (r < 13) {
+        send(rnd(2) ? PF8G_OP_RESET : PF8G_OP_PAL_RESET, 0, flags, NULL);
+    } else if (r < 22) {
+        send(rnd(2) ? PF8G_OP_SET_COLOR : PF8G_OP_PAL, 0, flags, NULL);
+    } else if (r < 26) {
+        send(PF8G_OP_PALT, 0, flags, NULL);
+    } else if (r < 30) {
+        a[0] = rnd(4) ? PF8G_CMD_XY(rnd(80) - 40, rnd(80) - 40) : rnd32();
+        send(PF8G_OP_CAMERA, 1, flags, a);
+    } else if (r < 50) {                    // the second corner usually near the first
+        a[0] = xy();
+        a[1] = rnd(3) ? PF8G_CMD_XY(PF8G_CMD_X(a[0]) + rnd(40) - 20, PF8G_CMD_Y(a[0]) + rnd(40) - 20) : xy();
+        send(rnd(2) ? PF8G_OP_RECT : PF8G_OP_RECTFILL, 2, flags, a);
+    } else if (r < 72) {                    // n, w, h; sizes 0-4 sprites, or anything
+        a[0] = rnd(4) ? (uint32_t)(rnd(256) | (rnd(5) << 8) | (rnd(5) << 16)) : rnd32();
+        a[1] = xy();
+        send(PF8G_OP_SPR, 2, flags, a);
+    } else if (r < 86) {
+        a[0] = rnd(4) ? (uint32_t)rnd(256) : rnd32();
+        a[1] = xy();
+        send(PF8G_OP_GLYPH, 2, flags, a);
+    } else {                                // cell, size in cells, screen position
+        a[0] = rnd(4) ? PF8G_CMD_XY(rnd(150) - 10, rnd(44) - 6) : rnd32();
+        a[1] = rnd(4) ? PF8G_CMD_XY(rnd(22) - 2, rnd(22) - 2) : rnd32();
+        a[2] = xy();
+        send(PF8G_OP_MAP, 3, flags, a);
+    }
+}
+
+static void t_fuzz(unsigned seed)
+{
+    load_sheet();
+    load_map();
+    pf8g_vram_write(PF8G_FONT_BASE, pf8_font_data, sizeof pf8_font_data);
+    rng = seed * 2654435761u;
+    for (int frame = 0; frame < 8; frame++) {
+        for (int i = 0; i < 150; i++) fuzz_command();
+        pf8g_flip();
+    }
+}
+
 // ---- the list of traces --------------------------------------------------------
 
 static const struct {
@@ -541,21 +664,34 @@ static const struct {
     {"costs", t_costs},
 };
 
+static FILE *open_trace(const char *dir, const char *name)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s.trace", dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) perror(path);
+    return f;
+}
+
+// gpu_traces <out-dir> [fuzz-seeds]: writes every trace above, then
+// fuzz_1.trace ... fuzz_<fuzz-seeds>.trace.
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s <out-dir>\n", argv[0]);
+    if (argc != 2 && argc != 3) {
+        fprintf(stderr, "usage: %s <out-dir> [fuzz-seeds]\n", argv[0]);
         return 2;
     }
     for (size_t i = 0; i < sizeof traces / sizeof traces[0]; i++) {
-        char path[1024];
-        snprintf(path, sizeof path, "%s/%s.trace", argv[1], traces[i].name);
-        out = fopen(path, "wb");
-        if (!out) {
-            perror(path);
-            return 1;
-        }
+        if (!(out = open_trace(argv[1], traces[i].name))) return 1;
         traces[i].fn();
+        fclose(out);
+    }
+    unsigned seeds = argc == 3 ? (unsigned)atoi(argv[2]) : 0;
+    for (unsigned seed = 1; seed <= seeds; seed++) {
+        char name[32];
+        snprintf(name, sizeof name, "fuzz_%u", seed);
+        if (!(out = open_trace(argv[1], name))) return 1;
+        t_fuzz(seed);
         fclose(out);
     }
     return 0;

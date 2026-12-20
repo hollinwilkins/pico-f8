@@ -43,7 +43,7 @@ typedef struct pf8ref {
 
     // Work counters, for sizing the hardware (never reset by commands).
     uint64_t stat_commands;      // commands run
-    uint64_t stat_pixels_tested; // pixels the drawing loops visited
+    uint64_t stat_pixels_tested; // pixels the drawing loops visited (on-screen ones only)
     uint64_t stat_pixels_written;
     uint64_t stat_vram_bytes;    // bytes written by VRAM_WRITE and CLS
 } pf8ref;
