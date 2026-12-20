@@ -16,14 +16,19 @@ if (NOT EXISTS "${core_dir}/cv32e40p_fpu_manifest.flist")
     return()
 endif()
 
-# CV32E40P's own file list, with its folder filled in and its FPU wrapper
-# replaced by our copy (one line changed: see rtl/cv32e40p_fp_wrapper.sv).
-# The list includes the core's simulation clock gate (bhv/); the FPGA build
-# uses a BUFGCE instead.
+# CV32E40P's own file list, with its folder filled in, its FPU wrapper
+# replaced by our copy (one line changed: see rtl/cv32e40p_fp_wrapper.sv),
+# and its simulation clock gate (bhv/) replaced by ours, which is no gate
+# (rtl/cv32e40p_clock_gate.sv). The FPGA build reads the same list.
 file(READ "${core_dir}/cv32e40p_fpu_manifest.flist" flist)
 string(REPLACE "\${DESIGN_RTL_DIR}" "${core_dir}/rtl" flist "${flist}")
 string(REPLACE "${core_dir}/rtl/cv32e40p_fp_wrapper.sv"
                "${CMAKE_CURRENT_SOURCE_DIR}/rtl/cv32e40p_fp_wrapper.sv" flist "${flist}")
+string(REPLACE "${core_dir}/rtl/../bhv/cv32e40p_sim_clock_gate.sv"
+               "${CMAKE_CURRENT_SOURCE_DIR}/rtl/cv32e40p_clock_gate.sv" flist "${flist}")
+if (NOT flist MATCHES "rtl/cv32e40p_clock_gate.sv")
+    message(FATAL_ERROR "the core's file list has changed: the clock gate was not replaced")
+endif()
 set(core_flist "${CMAKE_CURRENT_BINARY_DIR}/cv32e40p.f")
 file(WRITE "${core_flist}" "${flist}")
 string(REGEX MATCHALL "[^\n]+\\.s?v" core_files "${flist}")

@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed and reviewed; P1–P5 done, waiting for the owner's check-in. The check-in
+Status: designed and reviewed; P1–P6 done, waiting for the owner's check-in at the end of M3. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -104,7 +104,7 @@ written, and a check-in.
 | P3 the SDK on RISC-V and the game | Done: the first 120 frames match M1's hashes, in 53 s | `sdk/console/`, `cmake/Pf8Game.cmake`, `hw/console/tests/` |
 | P4 `.pf8` carts | Done: 6 cart tests pass, the game runs from its cart; 4 more mutations caught | `sdk/`, `tools/`, `hw/console/` |
 | P5 the whole game | Done: all 948 frames match M1's hashes; the busiest frame uses 10.9% of a 60 fps frame | `hw/console/tests/` |
-| P6 FPGA build check | Not started | `hw/console/fpga/` |
+| P6 FPGA build check | Done: meets 100 MHz with 0.432 ns to spare; 12.2% of the LUTs, 16 of 64 UltraRAM | `hw/console/fpga/` |
 
 ### 3.1 P1: the CPU, its RAM and the loader
 
@@ -237,6 +237,30 @@ M2's to within 2 cycles. Both game tests now fail if a frame takes more than
 - If it misses 100 MHz: *from user*, one 50 MHz clock instead; the
   reason is written down here.
 - Guide: the console on the FPGA.
+
+Done, at 100 MHz: no fallback needed. *Measured* (Vivado 2026.2, out of
+context): 0.432 ns to spare, hold 0.022 ns; 14 305 LUTs (12.2%), 5 358
+flip-flops, 7 DSPs, 18 block RAMs (the GPU's), 16 UltraRAM blocks. The
+first build missed by 0.539 ns, and two changes brought it in
+([guide, 10.3](../console-hardware.md#103-how-fast-it-can-run)):
+
+- The build now tells Vivado that the clock port is driven by a global
+  clock buffer (`HD.CLK_SRC`), as it will be on the board. Without it,
+  Vivado timed the RAMs' clock as arriving 2 ns before the core's.
+  *Measured*: +0.211 ns.
+- *From Claude:* the core's clock gate is a wire, in simulation and on
+  the FPGA (`rtl/cv32e40p_clock_gate.sv`). The gate only saves power,
+  stopping the core while it sleeps and the FPU while it idles, and the
+  console needs neither. On the FPGA it was a second clock buffer that
+  made the core's clock 1.1 ns late. Every console test, the 948-frame
+  game included, passes with the wire, in exactly the same number of
+  cycles. *Measured*: +0.432 ns.
+
+Vivado's Explore directives were also tried and did worse (+0.097 ns),
+so the build uses the defaults. The slowest path is now inside the FPU,
+between two of its pipeline stages. It may move when M5 builds the
+console into the full design; if it fails there, M3-Q5's 50 MHz fallback
+still stands.
 
 ## 4. Design
 
@@ -479,6 +503,7 @@ hw/console/
               cv32e40p_fp_wrapper.sv   (copy; one line changed, marked)
   tb/         console_tb.cpp
   tests/      CMakeLists.txt, sw/*.c (test programs)
+              cv32e40p_clock_gate.sv   (ours: no gate; P6)
   fpga/       build.sh  build.tcl  pf8_ram2p_xpm.sv
 sdk/console/  crt0.S  link.ld  runtime.c  mem.c
 sdk/include/pf8cart.h, sdk/src/pf8cart.c
@@ -503,7 +528,7 @@ holds the whole console, of which the CPU is one part.
 
 | ID | Investigation | Why it matters | When |
 |---|---|---|---|
-| M3-I8 | The whole console built for the FPGA at 100 MHz | The core alone had 0.16 ns to spare ([R7, 10](../research/r7-console-cpu.md#10-the-core-on-the-fpga-m3-i7)); if the whole console misses, everything runs at 50 MHz | P6 |
+| M3-I8 | The whole console built for the FPGA at 100 MHz | The core alone had 0.16 ns to spare ([R7, 10](../research/r7-console-cpu.md#10-the-core-on-the-fpga-m3-i7)); if the whole console misses, everything runs at 50 MHz | Answered in P6: it meets 100 MHz with 0.432 ns to spare ([3.6](#36-p6-fpga-build-check)) |
 
 M3-I1 to M3-I7 were answered by
 [R7](../research/r7-console-cpu.md#1-question-and-short-answer).

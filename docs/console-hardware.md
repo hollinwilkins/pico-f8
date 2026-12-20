@@ -4,8 +4,8 @@ Status: covers milestone 3's P1 (the CPU, the bus, program RAM, reset and
 loading, the start-up code) and P2 (the GPU, its registers, frame timing
 and buttons) and P3 (the SDK's console runtime, and the game running on
 the console) and P4 (`.pf8` carts and how they are loaded) and P5 (the
-whole game, and what a frame costs). The FPGA build (P6) is added when it
-is built. The design and its reasons are in
+whole game, and what a frame costs) and P6 (the whole console built for
+the FPGA: it fits, and runs at 100 MHz). The design and its reasons are in
 [milestone3.md](planning/milestone3.md); the research behind it in
 [R7](research/r7-console-cpu.md). This guide explains how it works.
 
@@ -42,6 +42,11 @@ Contents
   - [9.2 The test programs](#92-the-test-programs)
   - [9.3 Breaking it on purpose](#93-breaking-it-on-purpose)
   - [9.4 What a frame costs](#94-what-a-frame-costs)
+- [10. On the FPGA](#10-on-the-fpga)
+  - [10.1 The build](#101-the-build)
+  - [10.2 How big it is](#102-how-big-it-is)
+  - [10.3 How fast it can run](#103-how-fast-it-can-run)
+  - [10.4 The clock gate that isn't](#104-the-clock-gate-that-isnt)
 - [Appendix A. Glossary](#appendix-a-glossary)
 - [Appendix B. Files](#appendix-b-files)
 
@@ -125,7 +130,8 @@ files with our own copy ([3.3](#33-the-fpu-and-its-pipeline)).
 
 [`pf8_console.sv`](../hw/console/rtl/pf8_console.sv) creates it with
 `FPU=1` and ties off what we do not use: interrupts, the debug module, the
-clock-gating test input.
+clock-gating test input. Its clock gate is replaced by a plain wire
+([10.4](#104-the-clock-gate-that-isnt)).
 
 ### 3.3 The FPU and its pipeline
 
@@ -872,6 +878,167 @@ the console's time at 100 MHz, for a game that plays for 15.8 seconds. The
 simulation runs about 358 000 cycles a second, so the test takes six and
 a half minutes; R7 had estimated nine to ten.
 
+## 10. On the FPGA
+
+Everything so far ran in simulation. P6 builds the same SystemVerilog for
+the KV260's chip with Vivado, to answer the question R7 left open
+([M3-I8](planning/milestone3.md#5-investigations)): with the core, its
+RAMs, the bus, the registers and the GPU all together, does it still run
+at 100 MHz? Nothing is loaded onto the board yet; that is M5.
+
+### 10.1 The build
+
+[`hw/console/fpga/build.sh`](../hw/console/fpga/build.sh) runs Vivado on
+[`build.tcl`](../hw/console/fpga/build.tcl), the same four steps as the
+GPU's build ([GPU guide, 8.1](gpu-hardware.md#81-what-vivado-does)):
+synthesis, optimisation, placement, routing. It reads:
+
+- CV32E40P's files from the list CMake makes for the simulation, with our
+  FPU wrapper and our clock gate in it, so both read the same core;
+- the console's own modules, the GPU's, and the GPU core Calyx made;
+- [`pf8_ram2p_xpm.sv`](../hw/console/fpga/pf8_ram2p_xpm.sv) instead of
+  `pf8_ram2p.sv`: the same RAM module, built from UltraRAM with Vivado's
+  memory macro ([5](#5-memory)).
+
+As with the GPU, the console is built *out of context*: alone, as a block
+for a bigger design, with its ports as loose wires rather than chip pins.
+In M5 that bigger design adds the ARM side, the loader and the video
+output. One more constraint says where the clock comes from (see
+[10.3](#103-how-fast-it-can-run)). A build takes about 10 minutes.
+
+```sh
+cmake --build --preset debug     # makes the GPU core and the core's file list
+hw/console/fpga/build.sh         # reports in build-fpga/console/
+```
+
+```
+PF8: worst setup slack 0.432 ns at 10 ns (100 MHz)
+PF8: worst hold slack 0.022 ns
+| CLB LUTs                   | 14305 | ... | 117120 | 12.21 |
+| CLB Registers              |  5358 | ... | 234240 |  2.29 |
+| Block RAM Tile             |    18 | ... |    144 | 12.50 |
+| URAM                       |    16 | ... |     64 | 25.00 |
+| DSPs                       |     7 | ... |   1248 |  0.56 |
+```
+
+### 10.2 How big it is
+
+*Measured*, from `utilization_hier.txt`:
+
+| Block | LUTs | Flip-flops | Other |
+|---|---|---|---|
+| CPU (CV32E40P with its FPU) | 11 017 | 4 252 | 7 DSP blocks (the multipliers) |
+| GPU | 3 145 (960 of them FIFO memory) | 883 | 18 block RAMs (VRAM, display buffer) |
+| Bus | 71 | 5 | |
+| Registers (`pf8_mmio`) | 46 | 218 | |
+| Program RAM, cart buffer | | | 8 UltraRAM blocks each |
+| **Whole console** | **14 305, 12.2% of the chip** | **5 358, 2.3%** | **16 of 64 UltraRAM, 18 of 144 block RAMs** |
+
+The CPU is three-quarters of the logic, as R7 found building it alone
+(11 175 LUTs then). The GPU is the size it was in M2 (3 141 LUTs then). The bus and the
+registers, everything written for this milestone, are about 120 LUTs: an
+address decoder, a few multiplexers, counters. Most of the registers'
+flip-flops are the counters and latches of [6](#6-registers) (`CYCLES`,
+the frame timer, `BAD_ACCESS`, `FRAME`, the buttons).
+
+Each 128 KB RAM is 8 UltraRAM blocks of 32 KB, chained one after
+another: Vivado *cascades* them, passing the address along from one
+block to the next. More than half the chip is still free for M4's video
+output and M6's sound.
+
+One more global clock buffer shows in the report (`BUFGCE: 1`) than the
+design asks for. The core's reset, `rst_n && run`, goes to 4 015
+flip-flops, so placement moved it onto one of the chip's global networks,
+which are made to reach many flip-flops at once (`vivado.log`: "inserted
+BUFG to drive 4015 loads").
+
+### 10.3 How fast it can run
+
+The final build has 0.432 ns to spare out of 10, so its slowest path
+takes about 9.6 ns: the console could run at about 104 MHz. That path is
+inside the FPU, between two of the pipeline stages R7 added
+([3.3](#33-the-fpu-and-its-pipeline)), in the unit that converts between
+integers and floats.
+
+It took three tries to get there (*measured*, each a full build):
+
+| Build | Worst slack | About | Slowest path |
+|---|---|---|---|
+| 1. As first written | −0.539 ns | 95 MHz | Core → program RAM's address |
+| 2. With `HD.CLK_SRC` | +0.211 ns | 102 MHz | Core → program RAM's address |
+| 2b. Same, with Vivado's Explore directives | +0.097 ns | 101 MHz | Inside the FPU's multiply-add |
+| 3. Also with no clock gate (final) | **+0.432 ns** | **104 MHz** | Inside the FPU's convert unit |
+
+**Build 1 missed.** Its slowest path started at one of the core's debug
+trigger registers, went through 22 levels of the core's fetch logic (does
+this address match a trigger? is a jump being taken? which address
+next?), then into program RAM's address input and along the cascade of 8
+UltraRAM blocks, 0.2 ns per block. That much logic was already in R7's
+core-alone build, but there the path ended at a port. Here it ends inside
+a RAM.
+
+But the report showed something else: the core's clock arrived 2.05 ns
+after the clock edge, and the RAM's 0.09 ns after. That difference is
+*clock skew*, and on this path it is time lost. The core's clock went
+through its clock gate, which on the FPGA was a global clock buffer
+(`BUFGCE`) with a real delay. The RAM's clock came straight from the
+`clk` port, and out of context Vivado assumes a port's clock arrives at
+once.
+
+**Build 2: the clock as the board will have it.** On the board, `clk` will
+come from the ARM side through a global clock buffer of its own, like
+every clock on this chip. The property `HD.CLK_SRC` tells an out-of-context
+build that a buffer drives the port, so it times the clock as the chip
+will. With that, the same design met 100 MHz with 0.211 ns to spare. The
+skew left on the worst path, 1.1 ns, was real: the core's clock went
+through two buffers, the RAM's through one.
+
+**Build 2b: working harder didn't help.** Vivado's Explore directives make
+placement and routing try harder on timing. They sped up the RAM path, but
+the FPU's multiply-add then came out worse, at 0.097 ns. The build keeps
+the default directives.
+
+**Build 3: no clock gate.** Taking the core's clock gate away removes the
+second buffer, the skew with it, and 0.22 ns more is spare. The next
+section says why that is safe.
+
+**Hold slack.** Setup slack asks whether a signal arrives *in time* for
+the next edge; hold slack asks whether it changes *too soon* after the
+current one, before the receiving flip-flop has safely taken the old
+value. Both must be positive. 0.022 ns is small but positive, and hold
+does not depend on the clock speed, so slowing the clock would not help
+or hurt it.
+
+**Is 0.43 ns enough?** For now, yes. In M5 the console joins a larger
+design and placement will change; the FPU's multiply-add path had
+0.159 ns to spare in R7's build of the core alone, and was 0.153 ns short
+in this milestone's first build. If 100 MHz is ever missed there, the decided
+fallback is still one 50 MHz clock
+([M3-Q5](planning/milestone3.md#2-decisions-this-milestone-starts-from)),
+which the game could easily afford ([9.4](#94-what-a-frame-costs)).
+
+### 10.4 The clock gate that isn't
+
+CV32E40P asks for a *clock gate* in two places: a switch on the clock that
+stops it, so the logic behind it stops switching and uses no power. The
+sleep unit stops the core's clock while it sleeps (after a `wfi`
+instruction, or before fetching starts), and `cv32e40p_top` stops the
+FPU's clock while it has nothing to do. The core comes with a simulation
+model of the gate and leaves the real one to whoever builds the core.
+
+The console needs neither. It never sleeps: fetching is always on, and
+the game never runs `wfi`. And the FPU library works on a free-running
+clock in other cores. A gate only saves power, which this console does
+not need to save. So [`cv32e40p_clock_gate.sv`](../hw/console/rtl/cv32e40p_clock_gate.sv)
+is a wire: `assign clk_o = clk_i`. CMake puts it in the core's file list
+in place of the simulation model, and the FPGA build reads the same list.
+
+Before making that change, every console test ran with the wire in
+simulation, the full 948-frame game included. Everything passed, and the
+game took exactly the same number of cycles, all 139 798 064 of them.
+Simulation and the FPGA now also use the same clock gate, where before
+they differed: a latch model in simulation, a `BUFGCE` on the FPGA.
+
 ## Appendix A. Glossary
 
 - **Accepted** (OBI): a request at a clock edge where `req` and `gnt` are
@@ -882,8 +1049,16 @@ a half minutes; R7 had estimated nine to ten.
   title.
 - **Cart buffer**: the 128 KB RAM the loader copies the cart into; the CPU
   reads it at `0x2000_0000`.
+- **Cascade** (UltraRAM): blocks chained so they act as one bigger
+  memory; the address passes from one block to the next.
 - **Checksum**, **CRC-32**: a number computed from a file's bytes, to
   notice if any have changed.
+- **Clock buffer** (`BUFG`, `BUFGCE`): a driver that puts a clock, or a
+  signal with many loads, onto one of the chip's global networks. A
+  `BUFGCE` can also stop the clock.
+- **Clock gate**: a switch that stops a clock to save power.
+- **Clock skew**: the difference between when the clock edge reaches two
+  flip-flops; on a path from an early clock to a late one, time lost.
 - **ELF**: the format of the linker's output: code plus a list of where
   each part goes in memory.
 - **Exception**: the core's reaction to an instruction it cannot carry
@@ -894,12 +1069,17 @@ a half minutes; R7 had estimated nine to ten.
 - **Memory map**: which addresses lead to which block.
 - **OBI**: Open Bus Interface, the request/grant/valid handshake of the
   core's two ports.
+- **Out of context**: built alone, as a block for a larger design, its
+  ports loose wires rather than chip pins.
 - **Pipeline**, **stage**: a circuit cut into steps by registers, so a new
   item can start every cycle.
 - **Prefetch buffer**: the part of the fetch stage that asks for the next
   instructions before they are needed.
 - **Section** (cart): one part of a cart (code, sprites, map...), found
   through the section table.
+- **Slack**: how much time a path has to spare in one clock period;
+  negative means it is too slow. *Setup* slack: does the signal arrive in
+  time; *hold* slack: does it stay put long enough after the edge.
 - **Stall**: a pipeline waiting, for example for `gnt`.
 - **UltraRAM**: the KV260 chip's large memory blocks, 64 of them, used for
   program RAM and the cart buffer.
@@ -912,6 +1092,9 @@ a half minutes; R7 had estimated nine to ten.
 | `hw/console/rtl/pf8_bus.sv` | The bus |
 | `hw/console/rtl/pf8_mmio.sv` | The registers |
 | `hw/console/rtl/pf8_ram2p.sv` | The two-port RAM (simulation body) |
+| `hw/console/fpga/pf8_ram2p_xpm.sv` | The two-port RAM, FPGA body: UltraRAM through Vivado's memory macro |
+| `hw/console/rtl/cv32e40p_clock_gate.sv` | The core's clock gate: a wire, for simulation and the FPGA |
+| `hw/console/fpga/build.sh`, `build.tcl` | The FPGA build check |
 | `hw/console/rtl/cv32e40p_fp_wrapper.sv` | Our copy of CV32E40P's FPU wrapper, one line changed |
 | `hw/console/tb/console_tb.cpp` | The test bench |
 | `hw/gpu/tb/gpu_check.h` | Checking the GPU against the reference model; shared with M2's bench |

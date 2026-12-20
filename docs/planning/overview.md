@@ -1,7 +1,7 @@
 # pico-f8 plan: overview of the first version
 
-Status: M1 and M2 are done and reviewed. M3 is designed (research R7
-first) and reviewed; P1 is in progress. M4–M6 are outlines only and
+Status: M1 and M2 are done and reviewed. M3 is built (P1–P6 done) and
+waits for the owner's review. M4–M6 are outlines only and
 will be designed at the check-in before each one starts.
 
 **Provenance and status labels used in this plan**
@@ -93,7 +93,9 @@ RISC-V side of the SDK. The game is compiled for RISC-V, packed into a
 `.pf8` cart file, and run in simulation with recorded keyboard input.
 
 Done when: the simulated console produces the same frames as the desktop
-run of the same input. Designed: [milestone3.md](milestone3.md).
+run of the same input. Designed: [milestone3.md](milestone3.md). Built:
+all 948 frames match, and the whole console meets 100 MHz on the FPGA
+([guide](../console-hardware.md)).
 
 ### 3.4 M4: video on the board
 
