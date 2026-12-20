@@ -66,6 +66,36 @@ foreach(seed RANGE 1 ${gpu_fuzz_seeds})
     endif()
 endforeach()
 
+# The game (P6): M1's recorded play-through, replayed by the desktop runtime
+# on the reference model, which records every command word it sends. Every
+# build runs the first 120 frames; the whole play-through is labelled long
+# and also checks the GPU's frames against M1's stored frame hashes. Both
+# fail if a frame keeps the GPU busy longer than a 60 fps frame at 100 MHz.
+set(game_log "${PROJECT_SOURCE_DIR}/tests/replays/hedgehog.log")
+set(game_trace "${trace_dir}/game.trace")
+set(gpu_frame_budget 1666666)
+add_custom_command(
+    OUTPUT "${game_trace}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${trace_dir}"
+    COMMAND hedgehog --headless --replay "${game_log}" --record-trace "${game_trace}"
+    DEPENDS hedgehog "${game_log}"
+    COMMENT "Recording the game's GPU command trace")
+add_custom_target(gpu_game_trace ALL DEPENDS "${game_trace}")
+add_test(NAME gpu_game
+    COMMAND "${gpu_tb_EXE}" "${game_trace}" -n 120 -b ${gpu_frame_budget}
+        -o "${CMAKE_CURRENT_BINARY_DIR}/fail_game")
+set_tests_properties(gpu_game PROPERTIES LABELS gpu)
+add_test(NAME gpu_game_full
+    COMMAND "${CMAKE_COMMAND}"
+        -DTB=${gpu_tb_EXE}
+        -DTRACE=${game_trace}
+        -DBUDGET=${gpu_frame_budget}
+        -DFRAMETOOL=$<TARGET_FILE:pf8frame>
+        -DHASHES=${PROJECT_SOURCE_DIR}/tests/replays/hedgehog.hashes
+        -DOUT=${CMAKE_CURRENT_BINARY_DIR}/game_full
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/game_full.cmake")
+set_tests_properties(gpu_game_full PROPERTIES LABELS "gpu;long" TIMEOUT 1200)
+
 # The same reads with the "CPU" reading slowly, so the read-back FIFO fills
 # and the GPU has to wait for room.
 add_test(NAME gpu_vram_read_slow

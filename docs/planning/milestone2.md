@@ -1,6 +1,6 @@
 # Milestone 2: the GPU subset in simulation
 
-Status: designed and reviewed; P1–P5 done. Research doc
+Status: designed and reviewed; P1–P6 done; P7 (FPGA build) next. Research doc
 [R6](../research/r6-gpu-building-blocks.md) came first (*from user*); this
 design follows from it. M2-I4 waits for Vivado. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -99,7 +99,7 @@ In order. Each phase ends with tests that pass against the reference model.
 | P3 `VRAM_WRITE` and `VRAM_READ` | Done: 13 tests match; read limit (M2-Q1) added | `hw/gpu/` |
 | P4 sprites, text and the map | Done: 17 traces match; 9 mutations caught | `hw/gpu/`, `cmake/check_calyx_sv.py` |
 | P5 random and malformed commands | Done: 100 random seeds match (4 every build, 96 labelled `long`); the 4 alone catch all 16 mutations tried | `hw/gpu/tests/traces.c`, `refmodel/pf8ref.c` |
-| P6 the whole game | Not started | |
+| P6 the whole game | Done: all 948 frames match the model and M1's frame hashes; busiest frame 13.6% of the budget | `hw/gpu/CMakeLists.txt`, `hw/gpu/tests/game_full.cmake` |
 | P7 FPGA build check | Not started; Vivado 2026.2 installed | |
 
 ### 3.1 P1: harness, command reader, CLS and FLIP
@@ -202,6 +202,31 @@ Changed in P5 (*from Claude, tentative*):
   the 60 fps budget ([R6 7.1](../research/r6-gpu-building-blocks.md#71-what-a-frame-of-the-game-costs)).
 - The hardware guide ([`gpu-hardware.md`](../gpu-hardware.md)) is
   finished. Each earlier phase adds the parts it builds.
+
+*Result* (*measured* in P6):
+
+- The build records the trace itself: the desktop runtime replays M1's
+  input log (`tests/replays/hedgehog.log`) headless with
+  `--record-trace`, so the trace always matches the current game and SDK.
+- All 948 frames match the reference model, and the frames the GPU
+  displays match M1's stored frame hashes (`tests/replays/hedgehog.hashes`),
+  the same check M1's replay test makes of the desktop build.
+- Every build runs `gpu_game` (the first 120 frames, 16 s); `gpu_game_full`
+  (all 948 and the hash check, about 2 minutes) is labelled `long`. Both
+  fail if a frame keeps the GPU busy past the budget (`gpu_tb -b`,
+  1 666 666 cycles: 60 fps at 100 MHz).
+
+| Frames | Busy cycles per frame | Share of a 60 fps frame at 100 MHz |
+|---|---|---|
+| Frame 0 (start-up: uploads the sprite sheet, map, flags and font, then draws) | 226 985 | 13.6% |
+| Frames 1–947, average | 145 759 | 8.7% |
+| Frames 1–947, busiest | 179 581 | 10.8% |
+
+R6 estimated about 137 000 on average and 159 000 at most
+([R6 7.1](../research/r6-gpu-building-blocks.md#71-what-a-frame-of-the-game-costs)):
+`FLIP` costs 24 593 where R6 guessed 20 000, and the map 88 000 where it
+guessed 85 000. The GPU uses under a seventh of the frame at worst, so no
+speed work is needed for this game.
 
 ### 3.7 P7: FPGA build check
 

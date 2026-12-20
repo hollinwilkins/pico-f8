@@ -1,9 +1,10 @@
 # The pico-f8 GPU hardware: a guide for newcomers
 
-Status: covers milestone 2's first five phases: the command reader,
+Status: covers the whole simulated GPU of milestone 2: the command reader,
 `RESET`, `CLS` and `FLIP` (P1); the draw state and rectangles (P2); reading
 and writing VRAM (P3); sprites, text and the map (P4); random and malformed
-commands (P5). Later phases add their parts to this guide. The design and
+commands (P5); the game, frame by frame (P6). The FPGA build (P7) adds the
+last section. The design and
 its reasons are in [milestone2.md](planning/milestone2.md); this guide
 explains how the hardware works, for a reader who has written software but
 never hardware.
@@ -969,8 +970,10 @@ one-byte `mget`s.
 
 A frame at 60 fps is 1 666 666 cycles. `CLS` plus `FLIP` use 2.5% of it;
 filling the whole screen once more adds 3%, and a screenful of map 5%.
-The design's estimate for a whole game frame is about 10%
-([milestone2.md 4.5](planning/milestone2.md#45-commands-with-loops-of-their-own)).
+The game itself (*measured*, [7.1](#the-game)) keeps the GPU busy for
+145 759 cycles in an average frame, 8.7% of it, and 179 581 in its busiest
+frame of play, 10.8%. Its first frame, which also uploads the sprite sheet,
+map and font, takes 226 985, 13.6%.
 
 ## 7. Testing
 
@@ -1012,6 +1015,7 @@ The traces so far:
 | `draw_random` | 6 frames of 50 random drawing commands each: sprites, text, map, rectangles and draw-state changes |
 | `costs` | Not a check of anything new: each frame does one kind of drawing, so `-v` measures it ([6.15](#615-where-the-cycles-go)) |
 | `fuzz_1` … `fuzz_100` | Random commands, one trace per seed: see [below](#random-traces) |
+| `game` (tests `gpu_game`, `gpu_game_full`) | The game's whole recorded play-through: see [below](#the-game) |
 | `vram_read` with `-r 40` (test `gpu_vram_read_slow`) | The same, with the bench reading only every 40 cycles, so the read-back FIFO fills and the GPU must wait |
 
 #### Random traces
@@ -1039,6 +1043,22 @@ passed every seed. Now half of the too-long reads are exactly one over.
 Seeds 1–4 run on every build; 5–100 are labelled `long`
 ([7.3](#73-running-the-tests)). Those four seeds alone catch all 16 bugs
 tried against them ([7.2](#72-the-lockstep-test-bench)).
+
+#### The game
+
+The last trace is the game itself. M1 recorded a play-through as an input
+log, `tests/replays/hedgehog.log`: the buttons pressed, frame by frame,
+over 948 frames. Every build replays it with the desktop runtime, headless, on the
+reference model, and saves every command word the game sends
+(`--record-trace`). That is `game.trace`, about 700 KB.
+
+- `gpu_game` runs its first 120 frames on every build (16 s).
+- `gpu_game_full`, labelled `long`, runs all 948 (about 2 minutes). Then
+  it checks the frames the GPU displayed against M1's stored hashes of
+  the game's frames, `tests/replays/hedgehog.hashes`, with
+  `pf8frame check`. So the GPU draws exactly what the game drew in M1.
+- Both fail if any frame keeps the GPU busy for more than 1 666 666 cycles,
+  a 60 fps frame at 100 MHz (`gpu_tb -b`).
 
 ### 7.2 The lockstep test bench
 
@@ -1136,7 +1156,9 @@ idle only while it hands the GPU its next words.
 Options: `-n <frames>` stops after that many `FLIP`s; `-o <prefix>` names
 the files written on a failure; `-f <file>` writes every frame the GPU
 displays, to look at with `pf8frame png` ([7.4](#74-when-a-test-fails));
-`-r <cycles>` reads a read-back word only every that many cycles. If the
+`-r <cycles>` reads a read-back word only every that many cycles;
+`-b <cycles>` fails if a frame keeps the GPU busy for more than that many
+cycles. If the
 read-back FIFO ever filled, it also prints for how many cycles. `-v`
 prints each frame's busy cycles, and how many of them were the `FLIP`:
 
@@ -1175,7 +1197,6 @@ build-debug/tools/pf8frame png build-debug/hw/gpu/fail_cls.ref.frames 0 ref.png 
 Each phase adds its part to this guide
 ([milestone2.md 3](planning/milestone2.md#3-phases)):
 
-- P6: the whole game, frame by frame.
 - P7: the FPGA build: how big the GPU is, and how fast it can run.
 
 ## Appendix A. Glossary
@@ -1228,5 +1249,6 @@ Each phase adds its part to this guide
 | [`hw/gpu/tb/gpu_tb.cpp`](../hw/gpu/tb/gpu_tb.cpp) | The lockstep test bench ([7.2](#72-the-lockstep-test-bench)) |
 | [`hw/gpu/tests/traces.c`](../hw/gpu/tests/traces.c) | Writes the test traces ([7.1](#71-traces)) |
 | [`hw/gpu/CMakeLists.txt`](../hw/gpu/CMakeLists.txt) | Build steps and tests |
+| [`hw/gpu/tests/game_full.cmake`](../hw/gpu/tests/game_full.cmake) | The whole game on the GPU, then its frames against M1's hashes ([7.1](#the-game)) |
 | [`cmake/Calyx.cmake`](../cmake/Calyx.cmake) | The Calyx and Verilator build functions ([5.5](#55-calyx-py-and-the-build-steps)) |
 | [`cmake/check_calyx_sv.py`](../cmake/check_calyx_sv.py) | Fails the build if Calyx's output reads a wire nothing drives ([6.11](#611-sprites-and-text-the-walkers-other-modes)) |

@@ -2,7 +2,7 @@
 // simulated hardware (pf8_gpu.sv, built by Verilator) and to the C reference
 // model at the same time, and checks after every FLIP that both agree.
 //
-//   gpu_tb <trace> [-n frames] [-o out-prefix] [-f frames-out] [-r cycles] [-v]
+//   gpu_tb <trace> [-n frames] [-o out-prefix] [-f frames-out] [-r cycles] [-v] [-b cycles]
 //
 //   trace       32-bit little-endian command words (hw/gpu/tests/traces.c,
 //               or the desktop runtime's --record-trace)
@@ -13,6 +13,8 @@
 //   -r cycles   read a read-back word only every this many cycles (default
 //               1), to fill the read-back FIFO and make the GPU wait
 //   -v          print each frame's busy cycles, and the FLIP's share of them
+//   -b cycles   fail if any frame keeps the GPU busy for more than this many
+//               cycles (the frame budget: 1666666 is 60 fps at 100 MHz)
 //
 // What is compared, once the GPU reports idle (every word sent is finished):
 // all of VRAM, the display buffer, the display palette, the error count and
@@ -233,17 +235,19 @@ int main(int argc, char **argv)
     const char *trace = nullptr, *out_prefix = nullptr, *frames_path = nullptr;
     long max_frames = -1, rb_every = 1;
     bool verbose = false;
+    long budget = 0;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "-n") && i + 1 < argc) max_frames = std::atol(argv[++i]);
         else if (!std::strcmp(argv[i], "-o") && i + 1 < argc) out_prefix = argv[++i];
         else if (!std::strcmp(argv[i], "-f") && i + 1 < argc) frames_path = argv[++i];
         else if (!std::strcmp(argv[i], "-r") && i + 1 < argc) rb_every = std::atol(argv[++i]);
         else if (!std::strcmp(argv[i], "-v")) verbose = true;
+        else if (!std::strcmp(argv[i], "-b") && i + 1 < argc) budget = std::atol(argv[++i]);
         else if (!trace) trace = argv[i];
         else trace = nullptr, i = argc;
     }
     if (!trace) {
-        std::fprintf(stderr, "usage: %s <trace> [-n frames] [-o out-prefix] [-f frames-out] [-r cycles] [-v]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <trace> [-n frames] [-o out-prefix] [-f frames-out] [-r cycles] [-v] [-b cycles]\n", argv[0]);
         return 2;
     }
     std::vector<uint32_t> words = load_trace(trace);
@@ -304,6 +308,11 @@ int main(int argc, char **argv)
         flip_total += flip_cycles;
         if (flip_cycles > flip_max) flip_max = flip_cycles;
         if (frame_cycles > max_frame) max_frame = frame_cycles;
+        if (budget && frame_cycles > budget) {
+            std::fprintf(stderr, "frame %ld: %ld busy cycles, over the budget of %ld\n", frames, frame_cycles,
+                         budget);
+            return 1;
+        }
         if (verbose) std::printf("frame %ld: %ld busy cycles, FLIP %ld\n", frames, frame_cycles, flip_cycles);
         frame_start_busy = b.busy;
 
