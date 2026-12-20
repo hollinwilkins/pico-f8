@@ -75,9 +75,8 @@ Done when:
   ([R7, section 12](../research/r7-console-cpu.md#12-open-questions)).
 - *From user* (M3-Q6, at the design review): the desktop build also takes
   its assets from a `.pf8` cart, an assets-only one built without the
-  RISC-V compiler and embedded in the desktop program
-  ([4.8](#48-the-sdk-on-the-console)). The embedding was Claude's
-  recommendation; the owner chose B without naming a variant.
+  RISC-V compiler, read from a separate file when the program starts
+  ([4.8](#48-the-sdk-on-the-console)).
 - *From research* ([R7](../research/r7-console-cpu.md)):
   - Reset must *fall*: start high, go low, go high again.
   - Hardware divide and square root work; no `-mno-fdiv`.
@@ -155,8 +154,7 @@ written, and a check-in.
   ([4.7](#47-the-cart-format)), with a small C library: checksum, checks,
   finding a section.
 - `tools/pf8cart`: builds a cart from the game's asset files, with or
-  without the game's RISC-V ELF; prints a cart's contents; and writes a
-  cart out as a C array for the desktop build. `pf8asset` gains raw
+  without the game's RISC-V ELF, and prints a cart's contents. `pf8asset` gains raw
   outputs for the sprite sheet, map and flags, and its generated asset C
   file goes away.
 - The cart buffer in the console; the bench's loader reads a `.pf8`,
@@ -374,8 +372,11 @@ table in the cart buffer and points at the `GFX`, `MAP` and `FLAGS`
 sections there; nothing is copied into program RAM, which saves the game
 about 10 KB of it (8 KB sprite sheet, 2 KB map, 256 bytes of flags). On the desktop, *from user*
 ([M3-Q6](#2-decisions-this-milestone-starts-from)), the build makes an
-assets-only cart with `pf8cart` (no RISC-V compiler needed) and links its
-bytes into the program as a C array; the same SDK code walks it. Either way the SDK uploads the same bytes
+assets-only cart with `pf8cart` (no RISC-V compiler needed) and puts it
+beside the program, `hedgehog.pf8` next to `hedgehog`. The desktop runtime
+reads it into memory at start-up: from `--cart FILE` if given, otherwise
+the file named after the program, next to it. A missing or broken cart
+stops the program with a message. The same SDK code walks it. Either way the SDK uploads the same bytes
 with the same commands, so the command words stay identical.
 
 ### 4.9 Testing
