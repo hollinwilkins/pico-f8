@@ -16,3 +16,15 @@ add_test(NAME replay_hedgehog
         -DHASHES=${CMAKE_CURRENT_SOURCE_DIR}/replays/hedgehog.hashes
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/replay_hedgehog
         -P "${CMAKE_CURRENT_SOURCE_DIR}/replay.cmake")
+
+# The .pf8 cart library: round trip and every refusal.
+add_executable(test_cart test_cart.c)
+target_link_libraries(test_cart PRIVATE pf8_cart)
+add_test(NAME cart_library COMMAND test_cart)
+
+# The cart tool on the game's carts: the desktop's has no code, so the
+# console's loader would refuse it.
+add_test(NAME cart_info_desktop COMMAND pf8cart info "${PROJECT_BINARY_DIR}/game/hedgehog.pf8")
+add_test(NAME cart_info_desktop_not_loadable
+    COMMAND pf8cart info "${PROJECT_BINARY_DIR}/game/hedgehog.pf8" --console)
+set_tests_properties(cart_info_desktop_not_loadable PROPERTIES PASS_REGULAR_EXPRESSION "refused: no code section")

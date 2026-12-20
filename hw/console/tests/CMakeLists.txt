@@ -38,8 +38,8 @@ add_test(NAME console_frame_timed COMMAND "${console_tb_EXE}" "${console_frame_s
 set_tests_properties(console_gpu_flood console_gpu_read console_frame_fast console_frame_timed
     PROPERTIES LABELS console)
 
-# P3: the game, built for the console by pf8_add_game (game/CMakeLists.txt).
-set(game_bin "${PROJECT_BINARY_DIR}/game/hedgehog_console.bin")
+# P3/P4: the game's cart, built for the console by pf8_add_game (cmake/Pf8Game.cmake).
+set(game_bin "${PROJECT_BINARY_DIR}/game/hedgehog_console.pf8")   # the game's cart (P4)
 function(console_game_test name frames)
     add_test(NAME ${name}
         COMMAND "${CMAKE_COMMAND}"
@@ -54,3 +54,40 @@ function(console_game_test name frames)
 endfunction()
 console_game_test(console_game 120)
 set_tests_properties(console_game PROPERTIES LABELS console)
+
+# P4: a program that reads its own cart, and a cart the bench must refuse.
+set(cart_out "${CMAKE_CURRENT_BINARY_DIR}/cart.pf8")
+# The EXTRA section: 7000 numbered lines ("line 00000\n" ...), 77 000 bytes,
+# so the cart is bigger than 64 KB and its end needs address bit 16.
+set(cart_extra "${CMAKE_CURRENT_BINARY_DIR}/cart_extra.txt")
+set(text "")
+foreach(i RANGE 6999)
+    string(LENGTH "${i}" digits)
+    math(EXPR pad "5 - ${digits}")
+    string(REPEAT "0" ${pad} zeros)
+    string(APPEND text "line ${zeros}${i}\n")
+endforeach()
+file(WRITE "${cart_extra}.new" "${text}")
+file(COPY_FILE "${cart_extra}.new" "${cart_extra}" ONLY_IF_DIFFERENT)
+pf8_riscv_program(console_cart_sw SOURCES "${sw}/cart.c" "${PROJECT_SOURCE_DIR}/sdk/src/pf8cart.c"
+    INCLUDES "${sdk_inc}")
+add_custom_command(
+    OUTPUT "${cart_out}"
+    COMMAND pf8cart build "${cart_out}" --elf "${console_cart_sw_ELF}" --title "cart test"
+            --section 9 "${cart_extra}"
+    DEPENDS pf8cart "${console_cart_sw_ELF}" "${cart_extra}"
+    COMMENT "Cart: cart.pf8")
+add_custom_target(console_cart_pf8 ALL DEPENDS "${cart_out}")
+add_dependencies(console_cart_pf8 console_cart_sw)
+add_test(NAME console_cart COMMAND "${console_tb_EXE}" "${cart_out}" -b 1 -c 5000000)
+# Loading the cart first: a loader that also writes program RAM's words into
+# the cart buffer would now spoil the cart.
+add_test(NAME console_cart_first COMMAND "${console_tb_EXE}" "${cart_out}" -b 1 -c 5000000 --cart-first)
+
+# The same cart with one byte of its code flipped: the bench, like the
+# board's loader, must refuse it before the core runs.
+add_test(NAME console_cart_refused
+    COMMAND "${CMAKE_COMMAND}" -DTB=${console_tb_EXE} -DCART=${cart_out}
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/cart_bad.pf8
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cart_refused.cmake")
+set_tests_properties(console_cart console_cart_first console_cart_refused PROPERTIES LABELS console)

@@ -3,8 +3,8 @@
 Status: covers milestone 3's P1 (the CPU, the bus, program RAM, reset and
 loading, the start-up code) and P2 (the GPU, its registers, frame timing
 and buttons) and P3 (the SDK's console runtime, and the game running on
-the console). Carts (P4) and the FPGA build (P6) are added as they are
-built. The design and its reasons are in
+the console) and P4 (`.pf8` carts and how they are loaded). The FPGA build
+(P6) is added when it is built. The design and its reasons are in
 [milestone3.md](planning/milestone3.md); the research behind it in
 [R7](research/r7-console-cpu.md). This guide explains how it works.
 
@@ -25,6 +25,10 @@ Contents
   - [6.1 Registers that wait](#61-registers-that-wait)
   - [6.2 Frame timing and buttons](#62-frame-timing-and-buttons)
 - [7. Reset and loading](#7-reset-and-loading)
+  - [7.1 The .pf8 cart](#71-the-pf8-cart)
+  - [7.2 What the loader checks](#72-what-the-loader-checks)
+  - [7.3 Where the game finds its assets](#73-where-the-game-finds-its-assets)
+  - [7.4 Making and reading carts](#74-making-and-reading-carts)
 - [8. Programs for the console](#8-programs-for-the-console)
   - [8.1 Start-up code](#81-start-up-code)
   - [8.2 The linker script](#82-the-linker-script)
@@ -350,11 +354,174 @@ known values when the chip is configured, so this is only a simulation
 trap, but the bench gets it right.
 
 **Loading.** While `run` is low, the loader owns program RAM's port B and
-the cart buffer's port A. It writes every word of program RAM (the program,
-then zeros, so the program's `.bss` starts at zero), sets `seed` and the
-start address, and raises `run`. The core starts fetching at the start
-address on the next cycle. In P4 the loader also checks the cart and fills
-the cart buffer.
+the cart buffer's port A. It checks the cart ([7.2](#72-what-the-loader-checks)),
+writes every word of program RAM (the cart's code, then zeros, so the
+program's `.bss` starts at zero), copies the whole cart file into the cart
+buffer, sets `seed` and the start address (the cart's entry point), and
+raises `run`. The core starts fetching at the start address on the next
+cycle.
+
+The loader port has one address and one data input for both RAMs;
+`load_cart` says which one a word goes to:
+
+| Port | Meaning |
+|---|---|
+| `load_en` | Write `load_data` this cycle |
+| `load_cart` | 0: into program RAM; 1: into the cart buffer |
+| `load_addr` | Word address, 15 bits (32 768 words, 128 KB) |
+| `load_data` | The word |
+| `seed`, `boot_addr` | Read when `run` rises |
+
+### 7.1 The .pf8 cart
+
+A game travels as one file, its **cart**: the compiled program and its
+sprites, map and flags, in the `.pf8` format
+([milestone3.md, 4.7](planning/milestone3.md#47-the-cart-format)). It
+starts with a 32-byte header, then a table saying where each part, or
+**section**, is in the file:
+
+```
+header, 32 bytes
+  0   magic        "PF8\0"
+  4   version      u16    1
+  6   flags        u16    0
+  8   entry        u32    the core's start address
+  12  section_cnt  u32
+  16  crc32        u32    checksum of every byte after the header
+  20  total_size   u32    the whole file
+  24  reserved     8 bytes of zero
+section table: section_cnt entries of 16 bytes
+  type u32, load_addr u32, size u32, offset u32
+section data, each section starting on a 4-byte boundary
+```
+
+All numbers are little-endian, the CPU's own order, so the core can read
+them as words straight from the cart buffer. Each section starts on a
+4-byte boundary for the same reason.
+
+| Section | Type | What | Used by |
+|---|---|---|---|
+| `CODE` | 1 | The program, ready to run: `.text`, `.rodata`, `.data` | The loader, into program RAM at `load_addr` |
+| `BSS` | 2 | No data, only a size: the zeroed area after the code | The loader's checks |
+| `GFX` | 3 | Sprite sheet, 8 KB | The SDK |
+| `MAP` | 4 | Map cells | The SDK |
+| `FLAGS` | 5 | Sprite flags, 256 bytes | The SDK |
+| `EXTRA` | 9 | Other data (later) | The game |
+| `META` | 15 | The title | People |
+
+The road-crossing game's cart, as `pf8cart info` shows it:
+
+```
+hedgehog_console.pf8: 20324 bytes, entry 0x00000000, 6 sections
+  CODE   load 0x00000000  size   9690  offset    128
+  BSS    load 0x000025dc  size    384  offset      0
+  META   load 0x00000000  size      8  offset   9820  "hedgehog"
+  GFX    load 0x00000000  size   8192  offset   9828
+  MAP    load 0x00000000  size   2048  offset  18020
+  FLAGS  load 0x00000000  size    256  offset  20068
+```
+
+The **checksum** is CRC-32, the one zip files and PNG images use. It is a
+32-bit number computed from every byte; change any byte, or any few bytes
+together, and it comes out different. The loader computes it again and
+compares, so a cart damaged on the way is refused instead of run.
+
+### 7.2 What the loader checks
+
+A cart comes from outside, so the loader trusts nothing in it. The checks
+are in one small C library, [`sdk/src/pf8cart.c`](../sdk/src/pf8cart.c),
+used by everything that reads carts: the test bench's loader, the cart
+tool, the desktop runtime, the console's SDK, and in M5 the board's ARM
+processor. It needs no C library itself, so the same file builds for the
+PC and for RISC-V.
+
+`pf8cart_check` decides whether the file is a good cart at all, and
+refuses it with one of these messages:
+
+| Refused because | Message |
+|---|---|
+| Under 32 bytes | `too short for a header` |
+| Magic is not `PF8\0` | `not a .pf8 cart (bad magic)` |
+| Version is not 1 | `unknown version` |
+| `total_size` is not the file's size | `total size does not match the file` |
+| Over 128 KB, the cart buffer's size | `bigger than the cart buffer (128 KB)` |
+| Checksum wrong | `bad checksum` |
+| Section table past the end | `section table runs past the end` |
+| A section's data past the end | `a section runs past the end` |
+| A section not on a 4-byte boundary | `a section does not start on a 4-byte boundary` |
+| A `BSS` section with data | `a BSS section has data` |
+
+`pf8cart_check_loadable` adds what the console needs to run it:
+
+| Refused because | Message |
+|---|---|
+| No `CODE` section | `no code section` |
+| Two `CODE` sections, or two `BSS` | `more than one code section`, `more than one BSS section` |
+| `CODE` or `BSS` past the end of program RAM | `code does not fit in program RAM`, `BSS does not fit in program RAM` |
+| `CODE` or `BSS` at an address not a multiple of 4 | `code or BSS not on a 4-byte boundary` |
+| The entry point outside `CODE` | `the entry point is outside the code` |
+
+The size checks are written so that a huge number cannot wrap round and
+pass: `size > RAM_SIZE - load_addr`, never `load_addr + size > RAM_SIZE`,
+which a `load_addr` near 4 GB would make small. Sections of types the
+loader does not know are allowed and skipped, so a newer cart with extra
+sections still runs.
+
+A cart with no code is still a good cart: the desktop's cart is one.
+`pf8cart_check` accepts it; only the console's loader refuses it.
+
+### 7.3 Where the game finds its assets
+
+The SDK asks its port for the assets with one more port function,
+`pf8_port_assets()`, which returns where the sprite sheet, map and flags
+are and how big they are. Both runtimes get them from a cart:
+
+- **On the console**, the cart buffer holds the whole cart, so the assets
+  are already in memory at `0x2000_0000`. The runtime checks the magic
+  there and finds the sections; it does not copy them, and it does not
+  compute the checksum again (the loader did, and the cart buffer is
+  read-only, so nothing can have changed it).
+- **On the desktop**, the runtime reads the cart file at start-up and runs
+  the full `pf8cart_check`. The file is `--cart FILE`, or by default the
+  program's own path with `.pf8` added: `game/hedgehog` reads
+  `game/hedgehog.pf8`. The build puts the two side by side.
+
+Either way the SDK then uploads the sprite sheet to the GPU and keeps the
+map and flags, exactly as before. The game's code no longer contains its
+assets, which is why the console's program shrank from 19 442 bytes in P3
+to 9 690.
+
+The desktop's cart has only the assets in it, no `CODE`: the desktop
+program is a PC program, and building a RISC-V program just to throw its
+code away would make the desktop build need the RISC-V compiler.
+
+### 7.4 Making and reading carts
+
+[`tools/pf8cart.c`](../tools/pf8cart.c) builds and inspects carts:
+
+```
+pf8cart build <out.pf8> [--elf game.elf] [--gfx f] [--map f] [--flags f]
+                        [--title text] [--section type f]...
+pf8cart info <cart.pf8> [--console]
+```
+
+`build --elf` reads the program the RISC-V linker made. An **ELF file** is
+the linker's output format: besides the code it lists **segments**, each
+saying "these bytes go at this address", and how many zero bytes follow
+them. The tool turns the segments into one `CODE` section and the zeros
+into `BSS`, and takes the entry point from the ELF. The asset files come
+from `pf8asset assets`, which turns the sprite PNG and the map and flag
+text files into raw `.gfx`, `.map` and `.flags` files.
+
+`info` lists the sections, as in [7.1](#71-the-pf8-cart). With
+`--console` it also runs the loader's checks and exits with an error if
+the console would refuse the cart; the build runs it on every console
+cart it makes.
+
+`pf8_add_game` ([`cmake/Pf8Game.cmake`](../cmake/Pf8Game.cmake)) makes two
+carts for each game: `<game>.pf8`, assets only, next to the desktop
+program, and, with the RISC-V compiler, `<game>_console.pf8`, with the
+code.
 
 ## 8. Programs for the console
 
@@ -417,15 +584,17 @@ the build carries on.
 
 A game gets a console build for free: `pf8_add_game` (in
 [`cmake/Pf8Game.cmake`](../cmake/Pf8Game.cmake)), which builds the desktop
-program, also builds `<game>_console.bin` from the same game sources, the
-SDK's `pf8.c` and `pf8g.c`, its font, the game's assets, and the console
-runtime. The road-crossing game is 19 442 bytes.
+program, also builds `<game>_console.elf` from the same game sources, the
+SDK's `pf8.c`, `pf8g.c` and `pf8cart.c`, its font and the console runtime,
+and packs it with the game's assets into `<game>_console.pf8`
+([7.4](#74-making-and-reading-carts)). The road-crossing game's code is
+9 690 bytes.
 
 ### 8.5 The SDK's runtime
 
-The SDK talks to whatever it runs on through four *port* functions
+The SDK talks to whatever it runs on through five *port* functions
 ([`sdk/src/pf8_port.h`](../sdk/src/pf8_port.h)): send a GPU word, read a
-read-back word, read the buttons, print debug text. The desktop runtime
+read-back word, read the buttons, print debug text, and find the assets. The desktop runtime
 implements them with the C reference model and the keyboard; the console's,
 [`sdk/console/runtime.c`](../sdk/console/runtime.c), with the registers:
 
@@ -435,6 +604,7 @@ implements them with the C reference model and the keyboard; the console's,
 | `pf8_port_gpu_read()` | Load from `GPU_READ` (waits for the word) |
 | `pf8_port_buttons(p)` | Player `p`'s byte of `BUTTONS`, six buttons as on the desktop |
 | `pf8_port_print(s)` | Each character to `DEBUG_CHAR`, then a newline |
+| `pf8_port_assets()` | The sections of the cart in the cart buffer ([7.3](#73-where-the-game-finds-its-assets)) |
 
 Each is one or two instructions; the waiting happens in the hardware
 ([6.1](#61-registers-that-wait)). The rest of the SDK, and the game, are
@@ -486,12 +656,15 @@ about 4%.
 the whole console, built by Verilator:
 
 ```
-console_tb <program.bin> [-c cycles] [-s seed] [-b bad] [-x code] [-i input.log]
-           [-n frames] [-f frames-out] [-w words-out] [-o out-prefix] [--timed period]
+console_tb <cart.pf8 | program.bin> [-c cycles] [-s seed] [-b bad] [-x code]
+           [-i input.log] [-n frames] [-f frames-out] [-w words-out] [-o out-prefix]
+           [--timed period] [--cart-first]
 ```
 
 It resets the console the way [7](#7-reset-and-loading) describes, loads
-the program through the loader port, raises `run`, and clocks until the
+the program through the loader port (a cart if the file starts with
+`PF8\0`, checked first; otherwise a plain binary, for the small tests,
+started at address 0), raises `run`, and clocks until the
 program writes `EXIT` (or, with `-n`, until the GPU has shown that many
 frames). Debug text goes to the terminal. The buttons come from an input
 log (`-i`), whose seed also goes into `SEED` unless `-s` says otherwise.
@@ -510,6 +683,9 @@ code is shared with M2's GPU bench, in
 - at each frame tick in fast mode the GPU is idle, so everything is
   compared, all 64 KB of VRAM included;
 - at the end, once the GPU is idle, everything again.
+
+A cart the loader's checks refuse is not run: the bench prints
+`cart refused:` and the reason, and exits with code 3.
 
 A run passes if all of those match, the exit code is the expected one
 (`-x`, default 0), the number of bad accesses is too (`-b`, default 0), and
@@ -536,13 +712,22 @@ Each returns its number of failed checks, and prints what failed.
 | `console_gpu_read` | 4 096 bytes written to VRAM and read back, the longest one read; then reads of 1, 3 and 5 bytes at odd addresses. The CPU reads as soon as it asks, so `GPU_READ` waits |
 | `console_frame_fast` | Fast mode: `FRAME_WAIT` returns each new frame number, `BUTTONS` holds the log's byte for it, the tick waits for a busy GPU, and comes quickly when it is idle |
 | `console_frame_timed` | Timed mode with a 5 000-cycle period: exactly 5 000 cycles between ticks, and the same buttons |
-| `console_game` | The road-crossing game with M1's input log for 120 frames. Every frame is checked against the reference model, and afterwards all 120 against the frame hashes M1 stored, so the console plays exactly as the desktop did |
+| `console_cart` | A program reads its own cart from the cart buffer: the magic as bytes, a halfword and a word; `pf8cart_check_loadable` run on the core itself; the entry point is `_start`; the `META` and `EXTRA` sections found and compared, byte for byte. The `EXTRA` section is 7 000 numbered lines (77 000 bytes), so the cart is over 64 KB and its end needs the cart buffer's top address bit. Last, a write to the cart buffer: counted as a bad access (`-b 1`), and the word is unchanged |
+| `console_cart_first` | The same, with the bench loading the cart buffer before program RAM |
+| `console_cart_refused` | The same cart with one byte of its code changed: the bench must refuse it (`bad checksum`, exit code 3) without running it |
+| `console_game` | The road-crossing game, from its cart, with M1's input log for 120 frames. Every frame is checked against the reference model, and afterwards all 120 against the frame hashes M1 stored, so the console plays exactly as the desktop did |
 
 `console_frame_fast` and `console_frame_timed` run the same program; the
 seed tells it which mode to expect (0 for fast, otherwise the period).
 Their input log is
 [`hw/console/tests/buttons.log`](../hw/console/tests/buttons.log), 64
 frames of made-up buttons.
+
+Not on the console, but part of P4: `cart_library` (in
+[`tests/test_cart.c`](../tests/test_cart.c)) builds carts, reads them
+back, and makes each of the refusals in [7.2](#72-what-the-loader-checks)
+happen, checking the message; `cart_info_desktop_not_loadable` checks
+that the desktop's cart is refused by `pf8cart info --console`.
 
 Run them with `ctest --preset debug -L console`. Together they take about a
 minute, most of it `console_game` (18.6 million cycles); the console
@@ -600,12 +785,37 @@ guard nothing justified, the bench now checks the flag never blinks, and
 the guard is gone. The last row shows that check catching a blink put in
 on purpose.
 
+P4's loading and cart buffer, the same way:
+
+| Bug | Caught by |
+|---|---|
+| The cart buffer's top address bit missing | `console_cart`, `console_cart_first` |
+| Program RAM's words also written into the cart buffer while loading | `console_cart_first` |
+| The cart's words also written into program RAM while loading | `console_cart`, `console_game` |
+| The cart buffer accepts writes | `console_cart` |
+
+The first two got through at first. The test cart was under 64 KB, so
+nothing used the top address bit; its `EXTRA` section was made 77 000
+bytes long for it. And the bench loaded program RAM first, then the cart,
+so program RAM's words that leaked into the cart buffer were written over
+by the cart's own; `--cart-first` loads the other way round, and
+`console_cart_first` runs the test that way. (One order alone cannot catch
+both leaks: whichever RAM is loaded last hides a leak into it.)
+
 ## Appendix A. Glossary
 
 - **Accepted** (OBI): a request at a clock edge where `req` and `gnt` are
   both high.
 - **Bad access**: a request to an address nothing answers, or a register
   used the wrong way. Counted in `BAD_ACCESS`.
+- **Cart**: a game in one file, in the `.pf8` format: code, assets,
+  title.
+- **Cart buffer**: the 128 KB RAM the loader copies the cart into; the CPU
+  reads it at `0x2000_0000`.
+- **Checksum**, **CRC-32**: a number computed from a file's bytes, to
+  notice if any have changed.
+- **ELF**: the format of the linker's output: code plus a list of where
+  each part goes in memory.
 - **Exception**: the core's reaction to an instruction it cannot carry
   out; it jumps to `mtvec`, with the reason in `mcause`.
 - **FPU**: floating-point unit.
@@ -618,6 +828,8 @@ on purpose.
   item can start every cycle.
 - **Prefetch buffer**: the part of the fetch stage that asks for the next
   instructions before they are needed.
+- **Section** (cart): one part of a cart (code, sprites, map...), found
+  through the section table.
 - **Stall**: a pipeline waiting, for example for `gnt`.
 - **UltraRAM**: the KV260 chip's large memory blocks, 64 of them, used for
   program RAM and the cart buffer.
@@ -641,3 +853,8 @@ on purpose.
 | `cmake/Pf8Game.cmake` | Builds each game for the desktop and, with the RISC-V compiler, for the console |
 | `hw/console/tests/game.cmake` | Runs the game test and checks the frames against M1's hashes |
 | `cmake/RiscV.cmake` | Finds the RISC-V compiler; builds programs |
+| `sdk/include/pf8cart.h`, `sdk/src/pf8cart.c` | The cart format and its checks, shared by every reader |
+| `tools/pf8cart.c` | The cart tool: `build` and `info` |
+| `tools/pf8asset.c` | Turns the sprite PNG, map and flags into raw files for carts |
+| `tests/test_cart.c` | Tests of the cart library |
+| `hw/console/tests/cart_refused.cmake` | Spoils a cart and checks the bench refuses it |

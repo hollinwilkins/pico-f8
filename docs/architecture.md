@@ -317,6 +317,9 @@ input (e.g. wired controllers read directly by the PL) and cart loading.
 ## Cart format (`.pf8`) — Proposed
 
 Little-endian container produced by a host tool from an ELF plus asset files.
+Version 1, the exact form of this sketch, is defined in
+[milestone3.md, 4.7](planning/milestone3.md#47-the-cart-format) and was built
+in M3 P4 ([console-hardware.md, 7.1](console-hardware.md#71-the-pf8-cart)).
 
 ```
 header (32 bytes)

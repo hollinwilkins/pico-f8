@@ -5,11 +5,14 @@
 # the GPU against the reference model as it goes; then the frames the
 # console showed are checked against the first FRAMES of M1's frame hashes,
 # so the console is shown to play exactly as the desktop did in M1.
+# A frame takes at most about 181 000 cycles (milestone3.md, P3), so 400 000
+# a frame is plenty; a game that has crashed fails in minutes, not hours.
+math(EXPR cycles "${FRAMES} * 400000")
 file(STRINGS "${HASHES}" lines LIMIT_COUNT ${FRAMES})
 list(JOIN lines "\n" text)
 file(WRITE "${OUT}.hashes" "${text}\n")
 execute_process(
-    COMMAND "${TB}" "${PROGRAM}" -i "${LOG}" -n ${FRAMES} -c 4000000000 -f "${OUT}.frames" -o "${OUT}-fail"
+    COMMAND "${TB}" "${PROGRAM}" -i "${LOG}" -n ${FRAMES} -c ${cycles} -f "${OUT}.frames" -o "${OUT}-fail"
     RESULT_VARIABLE tb_result)
 if (NOT tb_result EQUAL 0)
     message(FATAL_ERROR "the console run failed (${tb_result})")

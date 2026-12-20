@@ -2,9 +2,13 @@
 // program through the loader port, the way the PS will, runs it, checks the
 // GPU against the C reference model as it goes, and checks how it ends.
 //
-//   console_tb <program.bin> [options]
+//   console_tb <cart.pf8 | program.bin> [options]
 //
-//   program.bin   a flat RV32 image, loaded at address 0 (P1-P3; carts in P4)
+//   cart.pf8      a game's cart: checked the way the board's loader will
+//                 (sdk/include/pf8cart.h), then its code goes into program
+//                 RAM and the whole cart into the cart buffer. A cart the
+//                 loader refuses ends the run with exit status 3.
+//   program.bin   or a flat RV32 image, loaded at address 0 (test programs)
 //   -c cycles     fail after this many cycles (default 50 000 000)
 //   -s seed       the SEED register (default: the input log's, else 1)
 //   -b n          the number of bad accesses the program makes on purpose
@@ -15,6 +19,8 @@
 //   -w file       write every word the GPU takes (a trace, as gpu_tb reads)
 //   -o prefix     on a mismatch, write <prefix>.hw.frames and .ref.frames
 //   --timed n     timed frame ticks, one every n cycles (default: fast mode)
+//   --cart-first  load the cart buffer before program RAM (a loader test:
+//                 a RAM load that leaks into the cart buffer then shows)
 //   -t vcd a b    write a waveform of cycles [a, b) (needs a --trace build)
 //
 // Checks, against the reference model fed the same command words:
@@ -34,6 +40,10 @@
 #include <cstring>
 #include <vector>
 
+extern "C" {
+#include "pf8cart.h"
+}
+
 #include "Vpf8_console.h"
 #include "Vpf8_console___024root.h"
 #include "gpu_check.h"
@@ -50,8 +60,8 @@ static constexpr long kIdleTimeout = 20'000'000;  // cycles to wait for the GPU 
 static void usage(const char *argv0)
 {
     fprintf(stderr,
-            "usage: %s <program.bin> [-c cycles] [-s seed] [-b bad] [-x code] [-i input.log] [-n frames]\n"
-            "       [-f frames-out] [-w words-out] [-o out-prefix] [--timed period] [-t vcd from to]\n",
+            "usage: %s <cart.pf8 | program.bin> [-c cycles] [-s seed] [-b bad] [-x code] [-i input.log] [-n frames]\n"
+            "       [-f frames-out] [-w words-out] [-o out-prefix] [--timed period] [--cart-first] [-t vcd from to]\n",
             argv0);
 }
 
@@ -60,6 +70,7 @@ int main(int argc, char **argv)
     const char *prog = nullptr, *trace = nullptr, *log_path = nullptr, *frames_path = nullptr;
     const char *words_path = nullptr, *out_prefix = nullptr;
     long max_cycles = 50'000'000, trace_from = 0, trace_to = 0, max_frames = -1, timed = 0;
+    bool cart_first = false;
     uint32_t want_bad = 0, want_code = 0;
     long seed = -1;
     for (int i = 1; i < argc; i++) {
@@ -75,6 +86,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-w") && more) words_path = argv[++i];
         else if (!strcmp(a, "-o") && more) out_prefix = argv[++i];
         else if (!strcmp(a, "--timed") && more) timed = atol(argv[++i]);
+        else if (!strcmp(a, "--cart-first")) cart_first = true;
         else if (!strcmp(a, "-t") && i + 3 < argc) {
             trace = argv[++i];
             trace_from = atol(argv[++i]);
@@ -91,13 +103,39 @@ int main(int argc, char **argv)
     }
 
     // ---- inputs -------------------------------------------------------------------------
-    std::vector<uint32_t> image(kRamWords, 0);
-    FILE *f = fopen(prog, "rb");
-    if (!f) { perror(prog); return 2; }
-    size_t bytes = fread(image.data(), 1, kRamWords * 4, f);
-    bool too_big = fgetc(f) != EOF;
-    fclose(f);
-    if (too_big) { fprintf(stderr, "%s: bigger than program RAM (128 KB)\n", prog); return 2; }
+    // What the loader puts in program RAM (image) and the cart buffer (cart),
+    // and where the core starts.
+    std::vector<uint8_t> file;
+    {
+        FILE *f = fopen(prog, "rb");
+        if (!f) { perror(prog); return 2; }
+        int c;
+        while ((c = fgetc(f)) != EOF && file.size() <= 4 * kRamWords) file.push_back((uint8_t)c);
+        fclose(f);
+    }
+    std::vector<uint8_t> image(4 * kRamWords, 0), cart;
+    uint32_t entry = 0;
+    size_t bytes = file.size();
+    if (file.size() >= 4 && !memcmp(file.data(), "PF8", 4)) {
+        if (const char *err = pf8cart_check_loadable(file.data(), file.size())) {
+            printf("%s: cart refused: %s\n", prog, err);
+            return 3;
+        }
+        cart = file;
+        entry = pf8cart_entry(cart.data());
+        for (uint32_t i = 0; i < pf8cart_section_count(cart.data()); i++) {
+            pf8cart_section s = pf8cart_section_at(cart.data(), i);
+            if (s.type == PF8CART_CODE) {
+                memcpy(&image[s.load_addr], &cart[s.offset], s.size);
+                bytes = s.size;
+            }
+        }
+    } else if (file.size() > image.size()) {
+        fprintf(stderr, "%s: bigger than program RAM (128 KB)\n", prog);
+        return 2;
+    } else {
+        memcpy(image.data(), file.data(), file.size());
+    }
 
     // Input log: "PF8I", u32 version, u32 seed, then one byte of buttons a frame.
     std::vector<uint8_t> input;
@@ -202,16 +240,43 @@ int main(int argc, char **argv)
     t.rst_n = 1;
     cycle();
 
-    // Every word of program RAM: the program, then zeros, so .bss starts at zero.
+    // Every word of program RAM: the code, and zeros everywhere else, so BSS
+    // starts at zero. Then the cart, word by word, into the cart buffer (or
+    // the other way round with --cart-first).
+    auto word = [](const std::vector<uint8_t> &v, size_t i) {
+        uint32_t w = 0;
+        for (int b = 0; b < 4; b++)
+            if (i + b < v.size()) w |= (uint32_t)v[i + b] << (8 * b);
+        return w;
+    };
+    auto load_ram = [&] {
+        t.load_cart = 0;
+        for (uint32_t a = 0; a < kRamWords; a++) {
+            t.load_addr = a;
+            t.load_data = word(image, 4 * a);
+            cycle();
+        }
+    };
+    auto load_cart = [&] {
+        t.load_cart = 1;
+        for (uint32_t a = 0; 4 * a < cart.size(); a++) {
+            t.load_addr = a;
+            t.load_data = word(cart, 4 * a);
+            cycle();
+        }
+    };
     t.load_en = 1;
-    for (uint32_t a = 0; a < kRamWords; a++) {
-        t.load_addr = a;
-        t.load_data = image[a];
-        cycle();
+    if (cart_first) {
+        load_cart();
+        load_ram();
+    } else {
+        load_ram();
+        load_cart();
     }
     t.load_en = 0;
+    t.load_cart = 0;
     t.seed = (uint32_t)seed;
-    t.boot_addr = 0;
+    t.boot_addr = entry;
     t.run = 1;
     const long load_cycles = cyc;
 

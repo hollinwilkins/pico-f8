@@ -28,7 +28,7 @@ void pf8_port_gpu_write(uint32_t word)
 uint32_t pf8_port_gpu_read(void) { return 0x2A; }
 int pf8_port_buttons(int player) { return player == 0 ? buttons : 0; }
 void pf8_port_print(const char *s) { (void)s; }
-const pf8_assets pf8_game_assets = {0};
+const pf8_assets *pf8_port_assets(void) { return NULL; }
 
 // ---- tests -------------------------------------------------------------------
 

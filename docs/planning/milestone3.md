@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed and reviewed; P1–P3 done, waiting for the owner's check-in. The check-in
+Status: designed and reviewed; P1–P4 done, waiting for the owner's check-in. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -102,7 +102,7 @@ written, and a check-in.
 | P1 the CPU, its RAM and the loader | Done: 4 tests pass; 10 hardware mutations caught | `hw/console/`, `sdk/console/`, `cmake/RiscV.cmake` |
 | P2 the GPU and frame timing | Done: 8 tests pass; 9 more hardware mutations caught | `hw/console/`, `hw/gpu/tb/gpu_check.h` |
 | P3 the SDK on RISC-V and the game | Done: the first 120 frames match M1's hashes, in 53 s | `sdk/console/`, `cmake/Pf8Game.cmake`, `hw/console/tests/` |
-| P4 `.pf8` carts | Not started | `sdk/`, `tools/`, `hw/console/` |
+| P4 `.pf8` carts | Done: 6 cart tests pass, the game runs from its cart; 4 more mutations caught | `sdk/`, `tools/`, `hw/console/` |
 | P5 the whole game | Not started | `hw/console/tests/` |
 | P6 FPGA build check | Not started | `hw/console/fpga/` |
 
@@ -189,6 +189,27 @@ first frame with a button pressed.
   checksum, a section past the end, code too big for RAM); the game run
   from its cart.
 - Guide: carts and loading.
+
+Done. `pf8cart.c` has no C library calls, so the same file builds for the
+PC and for RISC-V; `console_cart` runs the loader's checks on the core
+itself. The game's code shrank from 19 442 to 9 690 bytes now that its
+assets live in the cart (20 324 bytes in all). M1's desktop tests pass
+unchanged. Beyond the plan:
+
+- The loader also refuses a cart whose entry point is outside `CODE`, or
+  whose `CODE` or `BSS` is not on a 4-byte boundary, and two `BSS`
+  sections ([guide, 7.2](../console-hardware.md#72-what-the-loader-checks)).
+- `pf8cart info --console` runs the loader's checks; the build runs it on
+  every console cart, so a cart the console would refuse fails the build.
+- The checksum works four bits at a time with a 16-entry table: bit by
+  bit, checking an 81 KB cart took the core millions of cycles.
+- The bench takes `--cart-first`, loading the cart buffer before program
+  RAM. With only one order, a leak from one RAM's loading into the other
+  is hidden in whichever is loaded last; `console_cart` and
+  `console_cart_first` together catch both
+  ([guide, 9.3](../console-hardware.md#93-breaking-it-on-purpose)).
+- The game test's cycle limit is now 400 000 per frame instead of 4
+  billion in all, so a game that crashes fails in minutes, not hours.
 
 ### 3.5 P5: the whole game
 
@@ -364,7 +385,8 @@ section data, each section starting on a 4-byte boundary
 The loader refuses a cart if: the magic or version is wrong, the checksum
 or total size does not match, the file is over 128 KB, any section runs
 past the end of the file, `CODE` and `BSS` do not fit in program RAM, or
-there is not exactly one `CODE` section. A cart with no `CODE` is still a
+there is not exactly one `CODE` section. (P4 added a few more; the full
+list is in the [guide, 7.2](../console-hardware.md#72-what-the-loader-checks).) A cart with no `CODE` is still a
 valid cart: the desktop build uses one, with only the assets in it; the
 console's loader is what demands code. Unknown types are ignored, so
 newer carts still load. Only `load_addr` of `CODE` and `BSS` means

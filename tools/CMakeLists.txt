@@ -10,3 +10,6 @@ target_link_libraries(pf8frame PRIVATE pf8_png)
 
 add_executable(pf8trace pf8trace.c)
 target_link_libraries(pf8trace PRIVATE pf8_refmodel)
+
+add_executable(pf8cart pf8cart.c)
+target_link_libraries(pf8cart PRIVATE pf8_cart)

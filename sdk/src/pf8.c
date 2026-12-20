@@ -1,6 +1,7 @@
 // SDK core: start-up, the frame loop's per-frame step, input, time, random
 // numbers and math. Plain C, shared by every runtime.
 #include "pf8.h"
+#include "pf8cart.h"
 #include "pf8g_cmd.h"
 #include "pf8_port.h"
 
@@ -117,11 +118,31 @@ void pf8__startup(unsigned seed)
 
     pf8g_reset();
     pf8g_vram_write(PF8G_FONT_BASE, pf8_font_data, sizeof pf8_font_data);
-    const pf8_assets *a = &pf8_game_assets;
-    if (a->gfx) pf8g_vram_write(PF8G_SPRITE_BASE, a->gfx, 0x2000);
-    if (a->map) pf8g_vram_write(PF8G_MAP_BASE, a->map, a->map_len);
-    if (a->flags) pf8g_vram_write(PF8G_FLAGS_BASE, a->flags, 256);
+    const pf8_assets *a = pf8_port_assets();
+    if (a && a->gfx) pf8g_vram_write(PF8G_SPRITE_BASE, a->gfx, a->gfx_len);
+    if (a && a->map) pf8g_vram_write(PF8G_MAP_BASE, a->map, a->map_len);
+    if (a && a->flags) pf8g_vram_write(PF8G_FLAGS_BASE, a->flags, a->flags_len);
     pf8_init();
+}
+
+// Sizes of the asset areas in VRAM (pf8g_cmd.h's layout).
+#define GFX_MAX (PF8G_MAP_BASE - PF8G_SPRITE_BASE)    // 8 KB
+#define MAP_MAX (PF8G_FLAGS_BASE - PF8G_MAP_BASE)     // 4 KB: 32 rows of 128
+#define FLAGS_MAX 256
+
+static const uint8_t *asset(const uint8_t *cart, uint32_t type, int max, int *len)
+{
+    uint32_t size = 0;
+    const uint8_t *p = pf8cart_find(cart, type, &size);
+    *len = p ? (size < (uint32_t)max ? (int)size : max) : 0;
+    return p;
+}
+
+void pf8__assets_from_cart(const uint8_t *cart, pf8_assets *out)
+{
+    out->gfx = asset(cart, PF8CART_GFX, GFX_MAX, &out->gfx_len);
+    out->map = asset(cart, PF8CART_MAP, MAP_MAX, &out->map_len);
+    out->flags = asset(cart, PF8CART_FLAGS, FLAGS_MAX, &out->flags_len);
 }
 
 void pf8__frame(void)

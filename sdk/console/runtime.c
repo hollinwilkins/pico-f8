@@ -8,6 +8,7 @@
 
 #include "pf8_console.h"
 #include "pf8_port.h"
+#include "pf8cart.h"
 
 void pf8_port_gpu_write(uint32_t word) { PF8_GPU_CMD = word; }   // waits while the FIFO is full
 
@@ -25,6 +26,17 @@ void pf8_port_print(const char *s)
 {
     while (*s) PF8_DEBUG_CHAR = (uint8_t)*s++;
     PF8_DEBUG_CHAR = '\n';
+}
+
+// The assets are read where they are, in the cart buffer: the loader put the
+// whole cart there and checked it, and nothing is copied into program RAM.
+const pf8_assets *pf8_port_assets(void)
+{
+    static pf8_assets assets;
+    const uint8_t *cart = (const uint8_t *)PF8_CART_BASE;
+    if (cart[0] != 'P' || cart[1] != 'F' || cart[2] != '8' || cart[3] != 0) return 0;   // loaded without a cart
+    pf8__assets_from_cart(cart, &assets);
+    return &assets;
 }
 
 int main(void)

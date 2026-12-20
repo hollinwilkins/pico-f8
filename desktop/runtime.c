@@ -10,6 +10,9 @@
 //     --record-trace FILE    save every GPU command word (command trace)
 //     --record-frames FILE   save every frame (frame file, see tools/pf8frame)
 //     --scale N              window size in 128-pixel steps (default 5)
+//     --cart FILE            the game's .pf8 cart, for its sprites, map and
+//                            flags (default: the program's own path with
+//                            .pf8 added, e.g. build-debug/game/hedgehog.pf8)
 //
 // File formats: docs/planning/milestone1.md, section 4.4.
 #include <stdio.h>
@@ -17,6 +20,7 @@
 #include <string.h>
 
 #include "pf8_port.h"
+#include "pf8cart.h"
 #include "pf8ref.h"
 #ifdef PF8_WINDOW
 #include "window.h"
@@ -28,6 +32,8 @@
 static pf8ref gpu;
 static FILE *trace_file;
 static int buttons_now;  // player 0's buttons for the frame being run
+static uint8_t *cart;     // the game's .pf8 cart, read at start-up
+static pf8_assets assets;
 
 // ---- the SDK's port, on the desktop ---------------------------------------
 
@@ -50,6 +56,30 @@ uint32_t pf8_port_gpu_read(void)
 int pf8_port_buttons(int player) { return player == 0 ? buttons_now : 0; }
 
 void pf8_port_print(const char *s) { printf("%s\n", s); }
+
+const pf8_assets *pf8_port_assets(void) { return cart ? &assets : NULL; }
+
+// Reads and checks the cart; its assets are what pf8_port_assets returns.
+// A desktop cart needs no code section: the game's code is this program.
+static bool load_cart(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "runtime: cannot open the cart %s (give another with --cart)\n", path);
+        return false;
+    }
+    static uint8_t buf[PF8CART_MAX_SIZE + 1];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    const char *err = n > PF8CART_MAX_SIZE ? "bigger than the cart buffer (128 KB)" : pf8cart_check(buf, n);
+    if (err) {
+        fprintf(stderr, "runtime: %s: %s\n", path, err);
+        return false;
+    }
+    cart = buf;
+    pf8__assets_from_cart(cart, &assets);
+    return true;
+}
 
 // ---- input logs ----------------------------------------------------------
 
@@ -98,7 +128,7 @@ static FILE *create_input_log(const char *path, unsigned seed)
 typedef struct options {
     bool headless;
     long frames;  // -1: no limit
-    const char *replay, *record_input, *record_trace, *record_frames;
+    const char *replay, *record_input, *record_trace, *record_frames, *cart;
     unsigned seed;
     int scale;
 } options;
@@ -107,7 +137,8 @@ static int usage(const char *prog)
 {
     fprintf(stderr,
             "usage: %s [--headless] [--frames N] [--replay FILE] [--seed N]\n"
-            "       [--record-input FILE] [--record-trace FILE] [--record-frames FILE] [--scale N]\n",
+            "       [--record-input FILE] [--record-trace FILE] [--record-frames FILE] [--scale N]\n"
+            "       [--cart FILE]\n",
             prog);
     return 2;
 }
@@ -127,6 +158,7 @@ static bool parse(int argc, char **argv, options *o)
         else if (!strcmp(a, "--record-trace")) o->record_trace = v;
         else if (!strcmp(a, "--record-frames")) o->record_frames = v;
         else if (!strcmp(a, "--scale")) o->scale = atoi(v);
+        else if (!strcmp(a, "--cart")) o->cart = v;
         else return false;
         i++;
     }
@@ -140,6 +172,13 @@ int main(int argc, char **argv)
 {
     options o;
     if (!parse(argc, argv, &o)) return usage(argv[0]);
+
+    static char default_cart[4096];
+    if (!o.cart) {
+        snprintf(default_cart, sizeof default_cart, "%s.pf8", argv[0]);
+        o.cart = default_cart;
+    }
+    if (!load_cart(o.cart)) return 1;
 
     FILE *replay = NULL, *input_out = NULL, *frames_out = NULL;
     if (o.replay && !(replay = open_input_log(o.replay, &o.seed))) return 1;
