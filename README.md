@@ -8,8 +8,11 @@ graphics processor written in Calyx. See
 [docs/architecture.md](docs/architecture.md) for the design and
 [docs/planning/overview.md](docs/planning/overview.md) for the plan.
 
-Milestone M1 (in progress) runs the first game, *hedgehog crossing*, on the
-desktop against a C model of the GPU.
+Done so far: the first game, *hedgehog crossing*, runs on the desktop
+against a C model of the GPU (M1); the GPU in Calyx (M2) and the whole
+console with its RISC-V processor (M3) pass the same game in simulation;
+and on the KV260 the GPU's frames reach HDMI at 60 fps (M4). Next: the
+game playable on the board (M5).
 
 ## Building
 
@@ -45,6 +48,19 @@ Useful options (all of them: `desktop/runtime.c`):
 | `--record-trace FILE` | save every GPU command; `build-debug/tools/pf8trace FILE` measures it |
 | `--headless --frames N` | run with no window |
 
+## On the board
+
+The KV260 setup, building the board design and playing the recorded game
+on HDMI: [docs/video-hardware.md, section 12](docs/video-hardware.md#12-setting-up-the-board).
+In short, with Vivado and `aarch64-linux-gnu-gcc` installed:
+
+```sh
+cmake --build --preset debug   # the GPU's SystemVerilog and the game's trace
+hw/board/build.sh fpga         # the bitstream (Vivado)
+hw/board/build.sh ps           # the programs for the board's Linux
+hw/board/build.sh install      # copy them to the board (ssh host "kv260")
+```
+
 ## Layout
 
 | Folder | Contents |
@@ -55,6 +71,12 @@ Useful options (all of them: `desktop/runtime.c`):
 | `tools/` | Asset converter, frame and trace tools |
 | `game/` | The hedgehog game and its assets |
 | `tests/` | Unit tests and the recorded play-through |
+| `hw/gpu/` | The GPU: Calyx design, SystemVerilog around it, test bench |
+| `hw/console/` | The console: CV32E40P, RAMs, bus, registers, test bench |
+| `hw/video/` | Scanout and the two-clock display buffer |
+| `hw/board/` | The KV260 board design: registers, Vivado build, overlay |
 | `hw/sim/` | Calyx designs simulated with Verilator |
-| `third_party/` | Calyx (submodule) and `hw_gutil.h` from scriblz |
+| `ps/` | Programs for the board's Linux: `pf8-video`, `pf8-play` |
+| `scripts/` | Setup, board, KVM and frame-check scripts |
+| `third_party/` | Submodules (Calyx, CV32E40P, ...) and `hw_gutil.h` from scriblz |
 | `docs/` | Architecture, API, research and planning documents |

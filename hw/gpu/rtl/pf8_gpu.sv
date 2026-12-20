@@ -12,6 +12,7 @@ module pf8_gpu (
     input  logic        cmd_push,
     input  logic [31:0] cmd_data,
     output logic        cmd_full,
+    output logic [9:0]  cmd_count,  // words waiting in the command FIFO (0-512)
 
     // VRAM_READ results, for the CPU to read.
     input  logic        rb_pop,
@@ -36,7 +37,7 @@ module pf8_gpu (
     pf8_fifo #(.WIDTH(32), .DEPTH_LOG2(9)) cmd_fifo (
         .clk, .reset,
         .push(cmd_push), .push_data(cmd_data), .full(cmd_full),
-        .pop(cmd_pop), .pop_data(cmd_word), .empty(cmd_empty));
+        .pop(cmd_pop), .pop_data(cmd_word), .empty(cmd_empty), .count(cmd_count));
 
     // ---- read-back FIFO: VRAM_READ's words wait here for the CPU -------------
     // 1 024 words: one VRAM_READ of up to 4 KB fits without the GPU waiting.
@@ -46,7 +47,7 @@ module pf8_gpu (
     pf8_fifo #(.WIDTH(32), .DEPTH_LOG2(10)) rb_fifo (
         .clk, .reset,
         .push(rb_push), .push_data(rb_word), .full(rb_full),
-        .pop(rb_pop), .pop_data(rb_data), .empty(rb_empty));
+        .pop(rb_pop), .pop_data(rb_data), .empty(rb_empty), .count());
 
     // ---- VRAM: 64 KB, one byte per address ---------------------------------------
     logic [15:0] vram_addr;

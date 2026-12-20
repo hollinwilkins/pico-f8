@@ -1,8 +1,8 @@
 # pico-f8 plan: overview of the first version
 
-Status: M1–M3 are done. M4 is researched ([R8](../research/r8-video-on-the-board.md))
-and designed, and waits for the owner's check-in before building. M5 and
-M6 are outlines only and will be designed at the check-in before each one
+Status: M1–M4 are done: on the board, the GPU's frames reach HDMI and the
+recorded game plays at 60 fps ([milestone4.md](milestone4.md)). M5 and M6
+are outlines only and will be designed at the check-in before each one
 starts.
 
 **Provenance and status labels used in this plan**
@@ -106,7 +106,13 @@ pattern, then GPU frames driven by recorded commands, appear on HDMI.
 
 Done when: a GPU-drawn game frame shows on the HDMI output, checked through
 the KVM. Researched: [R8](../research/r8-video-on-the-board.md), where a PL
-test pattern already reached HDMI. Designed: [milestone4.md](milestone4.md).
+test pattern already reached HDMI. Designed and built:
+[milestone4.md](milestone4.md); guide:
+[video-hardware.md](../video-hardware.md).
+
+Done: *measured,* game frames 1, 2, 60, 120, 500 and 948 checked on HDMI
+through the KVM, and all 948 frames played at 60.00 fps with no late
+frames.
 
 ### 3.5 M5: the game on the board
 
@@ -186,7 +192,7 @@ them.
 | `hw/experiments/` | Research experiments (R6–R8), kept to be re-run | R6 |
 | `ps/` | Programs that run on the board's Linux | M4 |
 | `third_party/` | Submodules: Calyx, Filament, CV32E40P | M1 / M3 |
-| `scripts/` | Setup and board-control scripts (exists) | — |
+| `scripts/` | Setup, board-control, KVM and frame-check scripts | — |
 
 ### 5.3 Pinned tools
 

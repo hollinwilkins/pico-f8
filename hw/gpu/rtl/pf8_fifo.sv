@@ -11,7 +11,8 @@ module pf8_fifo #(
     output logic             full,
     input  logic             pop,
     output logic [WIDTH-1:0] pop_data,
-    output logic             empty
+    output logic             empty,
+    output logic [DEPTH_LOG2:0] count   // words held, 0 to 2**DEPTH_LOG2
 );
     logic [WIDTH-1:0] mem[2**DEPTH_LOG2];
     logic [DEPTH_LOG2:0] wr, rd;  // one extra bit tells full from empty
@@ -19,6 +20,7 @@ module pf8_fifo #(
     assign empty = wr == rd;
     assign full = wr == {~rd[DEPTH_LOG2], rd[DEPTH_LOG2-1:0]};
     assign pop_data = mem[rd[DEPTH_LOG2-1:0]];
+    assign count = wr - rd;
 
     always_ff @(posedge clk) begin
         if (reset) begin

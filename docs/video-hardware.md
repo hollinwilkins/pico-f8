@@ -1,8 +1,9 @@
 # The pico-f8 video hardware: a guide for newcomers
 
-Status: covers milestone 4's P1 (video timing, scanout, the two-clock
-display buffer, and how they are tested in simulation). The board design,
-the programs on the ARM side and checking frames on HDMI come with P2–P4.
+Status: covers all of milestone 4: video timing, scanout and the
+two-clock display buffer, tested in simulation (sections 3–7); the board
+design, the programs on the ARM side, checking frames on HDMI, and the
+whole game at 60 fps on the board (sections 8–12).
 The design and its reasons are in [milestone4.md](planning/milestone4.md);
 the research behind it in [R8](research/r8-video-on-the-board.md). This
 guide explains how it works.
@@ -34,6 +35,23 @@ Contents
   - [7.2 What it checks](#72-what-it-checks)
   - [7.3 The tests](#73-the-tests)
   - [7.4 Breaking it on purpose](#74-breaking-it-on-purpose)
+- [8. The board design](#8-the-board-design)
+  - [8.1 What is in it](#81-what-is-in-it)
+  - [8.2 Clocks and resets](#82-clocks-and-resets)
+  - [8.3 The registers](#83-the-registers)
+  - [8.4 Testing it in simulation](#84-testing-it-in-simulation)
+  - [8.5 Size and timing](#85-size-and-timing)
+- [9. The ARM side](#9-the-arm-side)
+  - [9.1 Reaching the hardware](#91-reaching-the-hardware)
+  - [9.2 Switching the screen, and switching it back](#92-switching-the-screen-and-switching-it-back)
+  - [9.3 `pf8-video`](#93-pf8-video)
+  - [9.4 `pf8-play`: one frame per video frame](#94-pf8-play-one-frame-per-video-frame)
+- [10. Checking frames on HDMI](#10-checking-frames-on-hdmi)
+  - [10.1 What the KVM sees](#101-what-the-kvm-sees)
+  - [10.2 What it cannot see](#102-what-it-cannot-see)
+  - [10.3 The frames checked](#103-the-frames-checked)
+- [11. The whole game at 60 fps](#11-the-whole-game-at-60-fps)
+- [12. Setting up the board](#12-setting-up-the-board)
 - [Appendix A. Glossary](#appendix-a-glossary)
 - [Appendix B. Files](#appendix-b-files)
 
@@ -46,7 +64,9 @@ the clock, simulation) and
 [section 4.1](gpu-hardware.md#41-reading-systemverilog) (reading
 SystemVerilog) are assumed. Everything here is plain SystemVerilog, short
 enough to read alongside: [`pf8_scanout.sv`](../hw/video/rtl/pf8_scanout.sv)
-and [`pf8_dispbuf.sv`](../hw/video/rtl/pf8_dispbuf.sv).
+and [`pf8_dispbuf.sv`](../hw/video/rtl/pf8_dispbuf.sv). Sections 8–12
+put them on the board; [section 12](#12-setting-up-the-board) is the
+short version of how to run it all.
 
 ## 2. Video from the outside
 
@@ -421,6 +441,377 @@ Three of these got through at first, and the tests grew because of them:
   `video_no_tears_swap` the swap waits for the copy anyway.
   `video_no_tears_end` makes the swap happen at once, with a trace whose
   every row changes.
+## 8. The board design
+
+Sections 3 to 7 built and tested the video path in simulation. This
+section puts it on the KV260, together with the GPU and a way for the ARM
+side to talk to them.
+
+### 8.1 What is in it
+
+Two modules, so that everything except what only Vivado knows can be
+simulated:
+
+- [`pf8_board_core.sv`](../hw/board/rtl/pf8_board_core.sv): the board's
+  registers ([8.3](#83-the-registers)), the GPU, the display buffer and
+  scanout, with the AXI port, both clocks and the live video signals as its
+  ports.
+- [`pf8_board.sv`](../hw/board/rtl/pf8_board.sv), the top: the PS (as a
+  block design that [`build.tcl`](../hw/board/fpga/build.tcl) makes, the
+  same way as R8's), the MMCM that makes the pixel clock, and the core.
+
+The PS reaches the registers through `M_AXI_HPM0_FPD`, a 128-bit port,
+and a SmartConnect that turns it into the 32-bit AXI4-Lite port the
+registers have (R8 found the port must stay 128 bits on this board:
+[R8, 5.2](research/r8-video-on-the-board.md#52-the-port-is-128-bits-wide)). Linux sees the register window
+at `0xA000_0000` as a UIO device named `pf8`
+([`pf8.dts`](../hw/board/fpga/pf8.dts)).
+
+### 8.2 Clocks and resets
+
+- **100 MHz** (`pl_clk0`, from the PS): the registers, the GPU and the
+  GPU's side of the display buffer.
+- **74.25 MHz**, the pixel clock: made from `pl_clk0` by an MMCM (100 ×
+  37.125 / 4 / 12.5), through a global clock buffer. Scanout and the
+  display buffer's pixel side run on it.
+- The pixel side is held in reset while the MMCM is not **locked** (has
+  not settled on its new clock). `locked` also reaches the `STATUS`
+  register through two flip-flops ([5.3](#53-three-safe-ways-across)).
+- `CONTROL` bit 1 holds the GPU, and the display buffer's GPU side, in
+  reset. Each game starts with it, so it starts from a clean GPU without
+  reloading the FPGA. While held, `GPU_FREE` reads 0 and words written to
+  `GPU_CMD` are dropped and counted.
+
+One Vivado detail. The PS block's own constraint says `pl_clk0` is
+96.97 MHz: the nearest that the PS's settings, as Vivado assumes them, make
+to 100. On the board the clock is really 100 MHz
+([R8, 4.2](research/r8-video-on-the-board.md#42-vivados-idea-of-the-pl-clock)), so
+`build.tcl` redefines the clock at 10 ns and Vivado times the design
+against the real, stricter period.
+
+### 8.3 The registers
+
+[`pf8_board_regs.sv`](../hw/board/rtl/pf8_board_regs.sv), at offsets from
+`0xA000_0000`:
+
+| Offset | Name | Access | Meaning |
+|---|---|---|---|
+| 0x00 | `ID` | read | `0x50463842`, "PF8B" |
+| 0x04 | `CYCLES` | read | 100 MHz clock cycles |
+| 0x08 | `CONTROL` | read/write | bit 0 video on; bit 1 hold the GPU in reset |
+| 0x0C | `STATUS` | read | bit 0 pixel clock locked; bit 1 GPU idle; bit 2 a read-back word is waiting |
+| 0x10 | `VIDEO_FRAMES` | read | pictures scanout has finished |
+| 0x14 | `GPU_FLIPS` | read | frames the GPU has finished |
+| 0x18 | `GPU_SHOWN` | read | the `GPU_FLIPS` number of the frame on screen |
+| 0x1C | `GPU_ERRORS` | read | malformed commands the GPU skipped |
+| 0x20 | `GPU_FREE` | read | room in the command FIFO, in words (0–512) |
+| 0x24 | `GPU_CMD` | write | one command word |
+| 0x28 | `GPU_DROPPED` | read | words written to `GPU_CMD` with no room, and lost |
+| 0x2C | `GPU_RB` | read | take one `VRAM_READ` word (0 if none is waiting) |
+
+Other offsets read `0xDEADBEEF`.
+
+**The ARM side never waits on the bus.** In M3 the CPU's store into a full
+FIFO simply waited. An ARM core waiting inside the bus is different: if
+the GPU ever stopped, the core would never finish its store and Linux
+would freeze until a power cycle. So the registers always answer at once.
+A word written with no room is dropped and counted in `GPU_DROPPED`, and
+the programs read `GPU_FREE` and write at most that many words. The test
+bench checks that nothing is ever dropped when they do.
+
+AXI4-Lite in brief: a write is an address and its data, each with a
+`valid`/`ready` handshake, answered on a third channel (B); a read is an
+address answered with data (R). This slave takes the address and data of
+a write together and one transaction at a time, which is all the
+SmartConnect needs.
+
+### 8.4 Testing it in simulation
+
+`board_tb` ([`board_tb.cpp`](../hw/board/tb/board_tb.cpp)) drives
+`pf8_board_core` over AXI the way the ARM side's programs do, with both
+clocks running. In one test, `board_core`, it checks in turn:
+
+1. the registers: `ID`, `CONTROL`'s byte writes, `CYCLES` counting,
+   `STATUS` following `locked`, `0xDEADBEEF` elsewhere, and
+   `VIDEO_FRAMES` counting one picture per 1/60 s;
+2. a full FIFO: two 4 096-byte `VRAM_READ`s whose words the bench does
+   not take stop the GPU; of 600 words written then, 512 are taken and 88
+   dropped and counted; then every read-back word, taken through `GPU_RB`,
+   must match the reference model's;
+3. holding the GPU in reset: `GPU_FREE` reads 0, writes are dropped, and on
+   release every counter is back at 0;
+4. M2's `vram_read` trace, sent as `pf8-play` sends a game, checking its
+   3 142 read-back words;
+5. the game's first 121 frames, with every 20th captured from the video
+   output and checked against the reference model. Just after the GPU
+   finishes each frame, `GPU_SHOWN` must mostly still name an earlier one,
+   because the swap waits for the end of the picture.
+
+It shares the 720p checker and the picture-to-frame code with `video_tb`
+([`video_check.h`](../hw/video/tb/video_check.h)). Eight bugs put in the
+registers by hand: seven were caught at once; one of them (`GPU_SHOWN`
+reading `GPU_FLIPS`) only after check 5 gained its last sentence; the
+eighth (pushing into a full FIFO) changes nothing, because the FIFO
+ignores a push when full.
+
+### 8.5 Size and timing
+
+*Measured* (Vivado 2026.2, `hw/board/build.sh fpga`, about 3 minutes):
+
+| Part | LUTs | Flip-flops | Block RAM (36 Kb) |
+|---|---|---|---|
+| GPU (core and FIFOs) | 3 389 | 899 | 16 (VRAM) |
+| display buffer | 46 | 236 | 4 |
+| scanout | 81 | 78 | 0 |
+| registers | 66 | 132 | 0 |
+| SmartConnect | 674 | 639 | 0 |
+| **whole design** | **4 296 (3.7%)** | **1 988 (0.8%)** | **20 (14%)** |
+
+The GPU is as M2 measured it. Scanout and the display buffer's logic
+together are about 130 LUTs. Timing is met with 2.36 ns to spare at 10 ns,
+and hold timing with 0.012 ns.
+
+## 9. The ARM side
+
+The programs that drive the design run on the board's Linux. They are C
+([`ps/`](../ps/)), cross-compiled on the development machine with
+Ubuntu's `aarch64-linux-gnu-gcc` and linked statically. The board has no
+compiler, and its C library is older than the development machine's;
+static programs do not use the board's.
+
+### 9.1 Reaching the hardware
+
+- **Our registers**, through UIO: the overlay's `generic-uio` node makes a
+  `/dev/uioN`, and `/sys/class/uio/uioN/name` reads `pf8`. The program
+  finds it by name (the number depends on what else is loaded), maps it,
+  and checks `ID`. Each register is then an ordinary 32-bit variable
+  (`volatile`, so the compiler makes every read and write happen).
+- **The DisplayPort controller**, through `/dev/mem`: its blender at
+  `0xFD4A_A000` and its buffer manager at `0xFD4A_B000`.
+
+Both need root.
+
+### 9.2 Switching the screen, and switching it back
+
+`live` saves the 21 controller registers it changes to
+`/run/pf8-video.saved`, then makes R8's writes
+([R8, 8.2](research/r8-video-on-the-board.md#82-the-register-writes)): the controller takes its
+video clock and timing from the FPGA, takes stream 1 from the live input,
+and blends no graphics over it. It saves only if there is no saved file
+yet, so a second `live` never saves live settings over Linux's.
+
+`restore` normally writes the saved values back. But Linux's display
+driver sometimes re-enables the screen by itself, for instance after
+blanking it, and while live that goes wrong: it takes the video clock back
+and the picture tears
+([R8, 9](research/r8-video-on-the-board.md#9-when-the-driver-steps-back-in)). *Measured* in M4 (M4-I3):
+after such a re-enable, writing back the saved registers leaves the screen
+dark, and so does writing back the graphics layer's settings the re-enable
+also cleared (its colour matrix and format). The driver's own idea of the
+screen is now wrong: it no longer sends the console's graphics at all,
+even after another blank and unblank or a change of terminal. What does
+work is starting the driver afresh, as at boot: **unbind** it from the
+controller and **bind** it again
+(`/sys/bus/platform/drivers/zynqmp-display/`). The console is back in
+about 2 seconds. So `restore` checks whether the controller still has
+exactly the settings `live` made; if not, it restarts the driver instead.
+
+`pf8-video watch`, while it runs, does the opposite for the live picture:
+if the driver has taken the screen back, it makes the switch again (as
+does `pf8-play`, which switches whenever the screen is not live). The
+picture is then right again, but the driver's state is still wrong, so a
+later `restore` must restart it even though the settings are ours.
+`live` leaves a second file, `/run/pf8-video.driver-changed`, when it
+switches over a change the driver made, and `restore` restarts the driver
+whenever that file is there. All three ways (a plain `live` and
+`restore`; `watch` switching again, then `restore`; a re-enable between
+two games, then `restore`) bring the console back.
+
+### 9.3 `pf8-video`
+
+| Command | What |
+|---|---|
+| `pf8-video` | the registers, and whether the screen is live |
+| `pf8-video live` / `restore` | switch the screen ([9.2](#92-switching-the-screen-and-switching-it-back)) |
+| `pf8-video watch [s]` | the counters twice a second, with the frame rate measured against `CYCLES` |
+| `pf8-video bars` | PICO-8's 16 colours as bars, in a white frame |
+| `pf8-video cmd W...` | send command words, in hex |
+| `pf8-video reset`, `on`, `off` | the GPU reset, video on or off |
+
+The first picture on HDMI (P2) was `pf8-video bars`:
+
+![PICO-8's 16 colours as bars in a white frame, centred on the 1280×720 screen, as the KVM captured it](img/m4-bars-hdmi.jpg)
+
+and the first hand-written commands, `pf8-video cmd 02000008 04000007
+11020000 00140014 006b006b 40000000`: clear to colour 8, set colour 7,
+fill a rectangle from (20, 20) to (107, 107), `FLIP`. On screen it starts
+at x = 320 + 5 × 20 = 420, where it should.
+
+### 9.4 `pf8-play`: one frame per video frame
+
+`pf8-play <trace>` plays a recorded game. It resets the GPU, turns video
+on and switches the screen, then for each frame:
+
+1. waits until the frame before is on screen (`GPU_SHOWN`);
+2. sends the frame's words, never more at a time than `GPU_FREE`;
+3. waits for the GPU to finish it (`GPU_FLIPS`);
+4. waits for it to reach the screen, and notes the video frame
+   (`VIDEO_FRAMES`) it arrived on.
+
+![Three video frames: at the end of each picture the display buffer swaps and the next game frame appears; just after each swap pf8-play sends the next frame, the GPU draws it in about 1.5 ms, and pf8-play waits for the next swap](img/board-play.svg)
+
+Step 1 matters because the display buffer has one back bank
+([6.2](#62-two-banks)). A `FLIP` sent before the frame before it is on
+screen would copy over that finished frame, and it would never be seen.
+Waiting for each frame to be shown also paces the game: one frame per video
+frame, at the display's own rate.
+
+Each frame should arrive one video frame after the one before. One that
+arrives later is **late**: the frame before stayed up for two video
+frames, and the game stuttered. `pf8-play` counts late frames and fails if
+there are any. `-n N` plays only the first N frames and leaves the last of
+them on screen, for the KVM check.
+
+## 10. Checking frames on HDMI
+
+### 10.1 What the KVM sees
+
+The KVM (a GL-RM10) captures the KV260's HDMI output and gives a 1280×720
+JPEG ([`scripts/kvm.sh`](../scripts/kvm.sh) `snap`).
+[`scripts/kvm-frame.py`](../scripts/kvm-frame.py) checks it against the
+reference frame: the desktop runtime's frames for the same recorded game.
+It cannot simply read the colours back, because the KVM changes them in
+three ways (all *measured*):
+
+- **Limited range.** The KVM shows black as 16 and white as 235, not 0 and
+  255, and its colours are a little more saturated than PICO-8's.
+- **JPEG keeps brightness sharp and colour soft.** It stores brightness (Y)
+  for every pixel but colour (Cb, Cr) only once per 2×2 pixels, and the
+  capture softens colour further: a single GPU pixel's 5×5 block takes
+  some of its neighbours' colour.
+- **Converting to RGB clips.** Bright, saturated colours computed back
+  into red, green and blue go past 255 and are cut off, which corrupts the
+  brightness too.
+
+So the script works in the JPEG's own Y, Cb and Cr, and compares each block
+with the colour the KVM shows for that palette entry, measured from the
+colour bars above. For each of the 16 384 blocks it averages the middle
+3×3 pixels and requires:
+
+- **brightness** within 20 of the reference pixel's colour (on the right
+  frame, at most 12; against the frame before or after, about 145 at 30
+  or more pixels);
+- **colour** within 30 where the pixel and its eight neighbours are one
+  colour (measured: at most 14), and within 100 elsewhere (at most 82 for
+  a lone pixel among other colours);
+- a black border round the 640×640 square.
+
+### 10.2 What it cannot see
+
+A first version, which picked each block's nearest colour and required
+every pixel to match, failed about 60 pixels a frame on pictures that
+were right. Each was a lone pixel: the yellow centre of a flower, a car's
+window. Some of PICO-8's colours have almost the same brightness (2 and 8;
+9 and 11; 12 and 14; 3, 4 and 5 within 12), and for a lone pixel, colour
+is all that tells them apart, and the KVM keeps too little of it. A model
+that predicts how the KVM mixes each pixel's colour with its neighbours'
+did not help: the wrong colours then fitted as well as the right ones.
+
+So the check proves less than "every pixel": it shows the board shows the
+right frame, in the right place, with the right brightness everywhere and
+the right colours wherever the KVM can see colour. It catches the frame
+before or after (30 to 250 pixels wrong), swapped colour channels, the
+console instead of the game, and a 3×3 patch of a colour with nearly the
+same brightness. The exact colour of every pixel is checked in simulation
+([7](#7-testing), [8.4](#84-testing-it-in-simulation)), and the board runs
+the same design.
+
+### 10.3 The frames checked
+
+Frames 1, 2, 60, 120, 500 and 948 (the last), each played with
+`pf8-play -n N` and captured: all pass, with brightness at most 12 off
+and no late frames.
+
+## 11. The whole game at 60 fps
+
+*Measured* on the board, `sudo pf8-play /usr/local/share/pf8/game.trace`:
+
+```
+948 frames in 15.79 s: 947 video frames from the first to the last, 60.00 game frames a second
+late frames: 0 (0 video frames without a new frame)
+GPU time per frame, from the first word sent to FLIP done: mean 1.460 ms, worst 2.281 ms (frame 0)
+GPU errors 0, words dropped 0
+```
+
+Every frame arrived exactly one video frame after the one before. The GPU
+needs 1.5 ms of each 16.7 ms frame on average, including the time the ARM
+side takes to write the words over AXI. `pf8-video watch` measures the
+video rate against `CYCLES` at 59.97–59.99 frames a second, as R8 did.
+
+**Hours of it** (M4-I2). [`scripts/board-soak.sh`](../scripts/board-soak.sh)
+plays the game over and over and, after every play, checks the last frame
+on HDMI through the KVM. *Measured,* in two runs:
+
+- **The second run** (1 h 51 min, 365 plays, about 346 000 frames): every
+  play at 60.00 fps with 0 late frames and 0 words dropped, and every last
+  frame passed the HDMI check.
+- **The first run** stopped after 1 h 39 min and 324 such clean plays:
+  the board froze. It still answered ping, but not ssh or the serial
+  console, and sent no picture, so it had to be power-cycled. Its kernel
+  log was lost (the end of the system log on disk is zeros, never
+  written). The last lines that were written show Ubuntu's automatic
+  updates installing packages a minute before; the cause is not known.
+  The power cycle also brought up a newer kernel, 6.8.0-1036, which the
+  updates had installed earlier that day (R8 studied 6.8.0-1015). The
+  second run was on the new kernel, with the serial console recorded
+  throughout and the kernel's console messages turned up; it recorded
+  nothing, because nothing went wrong.
+
+So one freeze in about 3 ½ hours, unexplained. M5 will run the board for
+long stretches; it is noted there to watch for it again
+([milestone 4, 5](planning/milestone4.md#5-investigations)).
+
+
+## 12. Setting up the board
+
+What the board needs, once, before any of this works (the board's own
+setup, from [R4](research/r4-kv260-workflow.md), is assumed: Ubuntu 24.04,
+`xmutil`, `ssh`):
+
+1. **Boot at 720p.** The live input takes whatever timing scanout sends,
+   but the DisplayPort link is set up by Linux at boot, for the mode Linux
+   chooses. Without help it chooses the monitor's best mode (1440p on the
+   KVM), and the link is then wrong for 720p. The kernel argument
+   `video=DP-1:1280x720@60` makes Linux choose 720p. On the board's
+   Ubuntu, add it to `LINUX_KERNEL_CMDLINE` in `/etc/default/flash-kernel`,
+   run `sudo flash-kernel`, and reboot. `cat /proc/cmdline` shows it.
+   ([R8, 8.1](research/r8-video-on-the-board.md#81-linux-at-1280720-first)
+   and its Appendix B list exactly what was changed and how to undo it.)
+2. **Check the console never blanks**:
+   `cat /sys/module/kernel/parameters/consoleblank` must print 0, as it
+   does by default on this board. A blank and unblank while live makes the
+   driver take the screen back
+   ([9.2](#92-switching-the-screen-and-switching-it-back)); if it is not 0,
+   add `consoleblank=0` next to the `video=` argument.
+3. **Build and install** from the development machine:
+   ```
+   cmake --build --preset debug     # makes the GPU core's SystemVerilog and the game trace
+   hw/board/build.sh fpga           # the bitstream and overlay (about 3 minutes)
+   hw/board/build.sh ps             # the ARM side's programs
+   hw/board/build.sh install        # all three to the board
+   ```
+4. **On the board**:
+   ```
+   sudo xmutil unloadapp; sudo xmutil loadapp pf8
+   sudo pf8-video live
+   sudo pf8-play /usr/local/share/pf8/game.trace
+   sudo pf8-video restore
+   ```
+
+`xmutil loadapp` loads the bitstream into the FPGA and adds the overlay's
+UIO device, in under a second. The design stays loaded until another is
+loaded or the board restarts.
+
 ## Appendix A. Glossary
 
 - **Back porch**, **front porch**: the blank gaps after and before a sync
@@ -428,10 +819,18 @@ Three of these got through at first, and the tests grew because of them:
 - **Bank**: one of the display buffer's two 8 KB halves.
 - **Blanking**: the part of each line and frame with no picture.
 - **Clock domain**: the registers that all change on one clock.
+- **AXI4-Lite**: the simple form of the ARM side's bus protocol: one
+  32-bit read or write at a time, each with a handshake.
 - **Data-enable** (de): high while the pixel sent is part of the picture.
 - **Display palette**: the 16 entries saved with each frame that map its
   colour indices to the colours shown.
 - **Frame**: one whole picture; 60 a second here.
+- **Late frame**: a game frame that reached the screen a video frame (or
+  more) after it should have, so the one before stayed up twice as long.
+- **Limited range**: video colours squeezed into 16–235 instead of 0–255;
+  how the KVM shows them.
+- **Lock** (of an MMCM): the moment its new clock is steady; the
+  `locked` output.
 - **Live video**: pixels fed to the DisplayPort controller from the FPGA as
   they are made, not read from memory.
 - **Metastability**: a register caught by a change at its clock edge,
@@ -442,8 +841,12 @@ Three of these got through at first, and the tests grew because of them:
 - **Pixel clock**: one tick per pixel sent; 74.25 MHz for 720p.
 - **Scanout**: reading a frame from memory in screen order and sending it
   as video.
+- **SmartConnect**: Xilinx's AXI interconnect block; here it turns the
+  PS's 128-bit port into our 32-bit AXI4-Lite one.
 - **Sync** (hsync, vsync): pulses marking a new line and a new frame.
 - **Tearing**: one video frame showing parts of two drawn frames.
+- **UIO**: Linux's "userspace I/O": a device file through which a program
+  maps a hardware register window into its memory.
 - **Toggle**: a wire flipped once per event, to pass the event between
   clocks.
 - **720p**: 1280×720 at 60 frames a second, CEA-861 timing.
@@ -458,3 +861,15 @@ Three of these got through at first, and the tests grew because of them:
 | [`hw/video/tb/video_tb.cpp`](../hw/video/tb/video_tb.cpp) | the test bench ([7](#7-testing)) |
 | [`hw/video/CMakeLists.txt`](../hw/video/CMakeLists.txt) | the bench's build and the tests |
 | [`hw/gpu/rtl/pf8_gpu_single.sv`](../hw/gpu/rtl/pf8_gpu_single.sv) | the GPU with M2's one-clock buffer ([6.4](#64-taking-the-gpu-out-of-its-buffer)) |
+| [`hw/video/tb/video_check.h`](../hw/video/tb/video_check.h) | the 720p checker and picture-to-frame code both benches share |
+| [`hw/board/rtl/pf8_board_regs.sv`](../hw/board/rtl/pf8_board_regs.sv) | the registers ([8.3](#83-the-registers)) |
+| [`hw/board/rtl/pf8_board_core.sv`](../hw/board/rtl/pf8_board_core.sv) | registers, GPU, buffer and scanout ([8.1](#81-what-is-in-it)) |
+| [`hw/board/rtl/pf8_board.sv`](../hw/board/rtl/pf8_board.sv) | the top: the PS, the MMCM and the core |
+| [`hw/board/tb/board_tb.cpp`](../hw/board/tb/board_tb.cpp), [`hw/board/CMakeLists.txt`](../hw/board/CMakeLists.txt) | the board bench and its test ([8.4](#84-testing-it-in-simulation)) |
+| [`hw/board/fpga/build.tcl`](../hw/board/fpga/build.tcl), [`pf8.dts`](../hw/board/fpga/pf8.dts) | the Vivado build and the overlay |
+| [`hw/board/build.sh`](../hw/board/build.sh) | builds the design and the programs, and installs them ([12](#12-setting-up-the-board)) |
+| [`ps/pf8_board.c`](../ps/pf8_board.c), [`.h`](../ps/pf8_board.h) | the programs' shared code: UIO, sending words, switching the screen ([9](#9-the-arm-side)) |
+| [`ps/pf8_video.c`](../ps/pf8_video.c), [`ps/pf8_play.c`](../ps/pf8_play.c) | `pf8-video` and `pf8-play` |
+| [`ps/CMakeLists.txt`](../ps/CMakeLists.txt), [`aarch64-linux.cmake`](../ps/aarch64-linux.cmake) | their build, and the cross-compiling toolchain |
+| [`scripts/kvm-frame.py`](../scripts/kvm-frame.py) | the HDMI frame check ([10](#10-checking-frames-on-hdmi)) |
+| [`scripts/board-soak.sh`](../scripts/board-soak.sh) | the game over and over, every last frame checked ([11](#11-the-whole-game-at-60-fps)) |

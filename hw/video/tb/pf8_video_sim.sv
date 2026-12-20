@@ -33,7 +33,7 @@ module pf8_video_sim (
     logic        frame_end;
 
     pf8_gpu gpu (
-        .clk, .reset, .cmd_push, .cmd_data, .cmd_full, .rb_pop, .rb_data, .rb_empty,
+        .clk, .reset, .cmd_push, .cmd_data, .cmd_full, .cmd_count(), .rb_pop, .rb_data, .rb_empty,
         .idle, .flips, .errors, .disp_we, .disp_addr, .disp_wdata, .disp_pal);
 
     pf8_dispbuf dispbuf (

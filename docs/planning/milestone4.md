@@ -1,6 +1,8 @@
 # Milestone 4: video on the board
 
-Status: designed and agreed at the check-in (2026-12-19); being built.
+Status: done (2026-12-20). Designed and agreed at the check-in
+(2026-12-19), then built in four phases. The guide is
+[video-hardware.md](../video-hardware.md).
 Research [R8](../research/r8-video-on-the-board.md) came first; this
 design follows from it. Everything below is *from Claude, tentative*
 unless marked otherwise.
@@ -97,9 +99,9 @@ written, and a check-in.
 | Phase | Status | Where |
 |---|---|---|
 | P1 scanout in simulation | Done: 15 video tests pass; 17 bugs put in by hand all caught; the swap now waits for a copy (found by a test) | `hw/video/`, `hw/gpu/rtl/pf8_gpu_single.sv` |
-| P2 the board design | Not started | `hw/board/`, `ps/` |
-| P3 game frames on HDMI | Not started | `ps/`, `scripts/` |
-| P4 the whole game at 60 fps | Not started | `ps/`, `docs/` |
+| P2 the board design | Done: the board bench passes; timing met at 10 ns; the first hand-written commands on HDMI | `hw/board/`, `ps/` |
+| P3 game frames on HDMI | Done: frames 1, 2, 60, 120, 500 and 948 pass the KVM check, which proved weaker than planned ([4.7](#47-checking-frames-through-the-kvm)) | `ps/`, `scripts/` |
+| P4 the whole game at 60 fps | Done: 948 frames at 60.00 fps, 0 late; M4-I3 answered with a fix; M4-I2 partly (one unexplained freeze in 3 ½ hours); M4-I1 needs a person at the board | `ps/`, `scripts/`, `docs/` |
 
 ### 3.1 P1: scanout in simulation
 
@@ -138,6 +140,18 @@ are all caught ([guide, 7.4](../video-hardware.md#74-breaking-it-on-purpose)).
 - Guide: the board design, the registers, the PS programs, and the
   board's setup notes (the 720p kernel argument, M4-Q2).
 
+Done. *Measured:* the board bench (`board_core`: registers, a full FIFO,
+the GPU held in reset, read-back, and 121 game frames through the video
+output) passes, and catches 7 of 8 bugs put in by hand; the eighth changes
+nothing ([guide, 8.4](../video-hardware.md#84-testing-it-in-simulation)).
+The Vivado build takes about 3 minutes and meets timing at 10 ns with
+2.36 ns to spare; the whole design is 4 296 LUTs and 20 block RAMs
+([guide, 8.5](../video-hardware.md#85-size-and-timing)). On the board the
+design loads, the pixel clock locks, `VIDEO_FRAMES` counts 59.97–59.99 a
+second, and `pf8-video bars` and a hand-written clear and rectangle showed
+on HDMI where they should. The top module's core is a module of its own,
+`pf8_board_core`, so that all of it but the PS and the MMCM is simulated.
+
 ### 3.3 P3: game frames on HDMI
 
 - `pf8-play`, the trace player: sends a recorded trace to the GPU, one
@@ -150,6 +164,17 @@ are all caught ([guide, 7.4](../video-hardware.md#74-breaking-it-on-purpose)).
   milestone's first "done when".
 - Guide: checking frames through the KVM.
 
+Done. *Measured:* all six frames pass. But the check cannot be "every pixel
+matches", as planned: the KVM keeps colour only at half resolution and
+softens it, so a lone pixel of one of the colours that share their
+brightness with another (2 and 8, 9 and 11, 12 and 14) cannot be named. A
+nearest-colour check failed about 60 such pixels on every right frame.
+The check now compares brightness at every pixel and colour where the KVM
+can see it ([4.7](#47-checking-frames-through-the-kvm),
+[guide, 10](../video-hardware.md#10-checking-frames-on-hdmi)); it still
+fails the frame before or after, swapped channels and the console. Every
+pixel's exact colour remains checked in simulation.
+
 ### 3.4 P4: the whole game at 60 fps
 
 - Play all 948 frames at 60 fps; `pf8-play` counts late frames, which must
@@ -159,6 +184,14 @@ are all caught ([guide, 7.4](../video-hardware.md#74-breaking-it-on-purpose)).
   running, and getting the console back after a driver re-enable
   ([5](#5-investigations)).
 - Guide: finished; the overview and the README updated.
+
+Done. *Measured:* all 948 frames in 15.79 s, 60.00 game frames a second,
+0 late frames, 0 words dropped, the GPU taking 1.46 ms of each frame on
+average and 2.28 ms at most. Two soaks of the whole game, over and over, totalled 689 plays in about
+3 ½ hours, every play at 60 fps with no late frames and every last frame
+passing on HDMI; but the first ended with the board frozen (M4-I2, below).
+M4-I3 is answered with a fix in
+`pf8-video restore`; M4-I1 is not done ([5](#5-investigations)).
 
 ## 4. Design
 
@@ -298,6 +331,21 @@ the board has no compiler). They reach our registers through UIO
 (`/dev/uio*`, found by its name) and the DisplayPort controller through
 `/dev/mem`, as root.
 
+As built, these differ from the design below in four ways (*measured*
+reasons in the guide, [9](../video-hardware.md#9-the-arm-side)):
+
+- `restore` restarts the display driver (unbind and bind) when the driver
+  has changed the controller since `live`, because putting the registers
+  back then leaves the screen dark (M4-I3).
+- Re-applying the switch when the driver takes the screen back happens in
+  `pf8-video watch`, while it runs, not in the background.
+- `pf8-play` waits for each frame to be on screen before sending the next,
+  because a `FLIP` sent sooner overwrites a finished frame in the one back
+  bank; a late frame is one that reaches the screen more than one video
+  frame after the one before.
+- `-n N` plays the first N frames and leaves the last on screen; `--hold
+  S` waits S seconds at the end.
+
 **`pf8-video`** does what R8's `pf8-live` did, in C, plus a watch:
 
 - `pf8-video live`: save the controller's registers, then make the ten
@@ -341,6 +389,17 @@ It also checks the borders are black, and fails if any colour is far from
 every PICO-8 colour (a sign of a wrong format or a torn frame), rather than
 rounding it to the nearest.
 
+As built (*measured*, P3): steps 3 and 4 could not work as written.
+"Every pixel must match" failed about 60 lone pixels on every right frame,
+because the KVM's JPEG keeps colour at half resolution and its capture
+softens it further, and several of PICO-8's colours differ only in colour,
+not brightness. The script now works in the JPEG's own Y, Cb, Cr, with the
+16 colours as the KVM shows them (measured from `pf8-video bars`), and
+requires brightness within 20 at every pixel, colour within 30 where a
+pixel's neighbours are the same colour and within 100 elsewhere. The
+measurements behind those numbers, and what the check cannot see, are in
+the [guide, 10](../video-hardware.md#10-checking-frames-on-hdmi).
+
 ### 4.8 Testing in simulation
 
 `video_tb`, a Verilator bench, runs `pf8_gpu`, the display buffer and
@@ -377,11 +436,12 @@ to frame 120 at full simulation speed first.
 |---|---|
 | `hw/video/rtl/pf8_scanout.sv` | scanout |
 | `hw/video/rtl/pf8_dispbuf.sv` | the two-clock display buffer (and swap) |
-| `hw/video/tb/video_tb.cpp`, `hw/video/tests/` | the bench and its tests, in CMake like M2's and M3's |
-| `hw/board/rtl/pf8_board.sv`, `pf8_board_regs.sv` | the board's top module and registers |
-| `hw/board/build.tcl`, `build.sh`, `pf8.dts` | the Vivado build, the overlay; `build.sh` also makes the `.bit.bin`, `.dtbo` and app folder |
+| `hw/video/tb/video_tb.cpp`, `video_check.h`, `hw/video/CMakeLists.txt` | the bench and its tests, in CMake like M2's and M3's |
+| `hw/board/rtl/pf8_board.sv`, `pf8_board_core.sv`, `pf8_board_regs.sv` | the board's top module, everything below the PS, and the registers |
+| `hw/board/tb/board_tb.cpp`, `hw/board/CMakeLists.txt` | the board bench and its test |
+| `hw/board/fpga/build.tcl`, `pf8.dts`, `hw/board/build.sh` | the Vivado build, the overlay; `build.sh` also makes the `.bit.bin`, `.dtbo` and app folder, builds `ps/` and installs |
 | `ps/` | `pf8-video`, `pf8-play` and their shared code; a CMake toolchain file for aarch64 |
-| `scripts/kvm-frame.py` | the KVM frame check |
+| `scripts/kvm-frame.py`, `scripts/board-soak.sh` | the KVM frame check; the game played over and over |
 | `docs/video-hardware.md` | the guide |
 
 - `pf8_gpu.sv` changes only at its edge: the display buffer's write port
@@ -389,17 +449,17 @@ to frame 120 at full simulation speed first.
   display buffer it had, so all M3 tests still pass unchanged.
 - The overview's repository table gains `hw/video/`.
 - The board build, like M3's FPGA build, is a script, not a CMake test,
-  because it needs Vivado; the PS programs build in CMake when the cross
-  compiler is installed.
+  because it needs Vivado. The PS programs are a CMake project of their
+  own (`ps/`), built by `hw/board/build.sh ps` with the cross compiler.
 
 ## 5. Investigations
 
-| ID | Investigation | Why it matters | When |
-|---|---|---|---|
-| M4-I1 | Unplug and replug the KVM's HDMI while live ([R8-I1](../research/r8-video-on-the-board.md#12-not-yet-answered)) | A reconnected monitor should get the picture back | P4 |
-| M4-I2 | Leave the game looping for hours ([R8-I2](../research/r8-video-on-the-board.md#12-not-yet-answered)) | R8 tested minutes | P4 |
-| M4-I3 | Find what the driver's re-enable changes beyond the saved registers ([R8-I3](../research/r8-video-on-the-board.md#12-not-yet-answered)) | So `restore` always brings the console back | P4 |
-| M4-I4 | A static aarch64 program built on `linux-dev` runs on the board | The PS programs depend on it | Start of P2 |
+| ID | Investigation | Why it matters | When | Answer |
+|---|---|---|---|---|
+| M4-I1 | Unplug and replug the KVM's HDMI while live ([R8-I1](../research/r8-video-on-the-board.md#12-not-yet-answered)) | A reconnected monitor should get the picture back | P4 | **Not done**: it needs someone to pull the cable; the KVM cannot. `pf8-video watch` during the replug will show whether the driver takes the screen back, and re-apply the switch if so |
+| M4-I2 | Leave the game looping for hours ([R8-I2](../research/r8-video-on-the-board.md#12-not-yet-answered)) | R8 tested minutes | P4 | *Measured,* partly: two runs of `scripts/board-soak.sh`. The second, 1 h 51 min (365 plays), was clean throughout. The first froze the board after 1 h 39 min (324 clean plays): ping answered, ssh and the serial console did not, no picture; it needed a power cycle, and its kernel log was lost. Ubuntu's automatic updates were installing packages a minute before; the cause is not known. Carried to M5: record the serial console during long runs, and decide whether to turn off automatic updates on the board (they also changed the kernel from 6.8.0-1015 to 6.8.0-1036 during M4) ([guide, 11](../video-hardware.md#11-the-whole-game-at-60-fps)) |
+| M4-I3 | Find what the driver's re-enable changes beyond the saved registers ([R8-I3](../research/r8-video-on-the-board.md#12-not-yet-answered)) | So `restore` always brings the console back | P4 | *Measured:* besides the video clock and streams, it clears the graphics layer's format and colour matrix, but putting those back too still leaves the screen dark: the driver's own state is wrong, and it no longer sends the console at all. Unbinding and binding the driver brings the console back in about 2 s without a reboot, and `live` works again after it. `restore` now does this when the driver has changed the controller ([guide, 9.2](../video-hardware.md#92-switching-the-screen-and-switching-it-back)) |
+| M4-I4 | A static aarch64 program built on `linux-dev` runs on the board | The PS programs depend on it | Start of P2 | *Measured:* yes; `pf8-video` and `pf8-play` are static, built with Ubuntu's `aarch64-linux-gnu-gcc` 15.2 |
 
 R4-I1 to R4-I3 and R5-I1 to R5-I4 were answered by
 [R8](../research/r8-video-on-the-board.md#1-question-and-short-answer);

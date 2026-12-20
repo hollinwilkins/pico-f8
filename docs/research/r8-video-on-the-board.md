@@ -448,6 +448,12 @@ questions ([milestone 4, 6](../planning/milestone4.md#6-open-questions)).
 | R8-I2 | Leave the picture live for hours | Only minutes were tested | M4 |
 | R8-I3 | Find what the driver's re-enable changes beyond the registers `pf8-live` saves, so a restore always brings the console back | Otherwise stopping pico-f8 after a re-enable needs a reboot to see the console | M4, with the PS program |
 
+Carried into M4 as M4-I1 to M4-I3; their answers are in
+[milestone 4, 5](../planning/milestone4.md#5-investigations). In short:
+R8-I3 is answered (restarting the display driver brings the console back,
+without a reboot), R8-I2 is partly answered (the game ran for nearly 2 hours twice, but the board froze once, cause unknown), and R8-I1 still needs someone to pull
+the cable.
+
 ## Appendix A. Experiment details
 
 **Files** (in `hw/experiments/r8/`):

@@ -43,8 +43,14 @@ Done when: the game is playable on HDMI with the keyboard.
 
 ## 4. Investigations
 
-None yet.
+| ID | Investigation | Why it matters | When |
+|---|---|---|---|
+| M5-I1 | Long runs of the board with the serial console recorded: does the freeze M4 saw once happen again, and why ([milestone 4, M4-I2](milestone4.md#5-investigations)) | The board froze once in about 3 ½ hours of M4's soak tests, cause unknown | Throughout |
+| M5-I2 | Unplug and replug the KVM's HDMI while live (M4-I1, not done) | A reconnected monitor should get the picture back | When someone is at the board |
 
 ## 5. Open questions
 
-None yet; raised at the check-in after M4.
+None yet; raised at the check-in after M4. One to raise then: whether to
+turn off Ubuntu's automatic updates on the board. They were installing
+packages just before M4's freeze, and they changed the kernel during M4
+(6.8.0-1015 to 6.8.0-1036), which the switch to live video depends on.

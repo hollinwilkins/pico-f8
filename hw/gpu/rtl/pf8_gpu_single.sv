@@ -21,7 +21,7 @@ module pf8_gpu_single (
     logic [7:0]  disp_wdata;
 
     pf8_gpu gpu (
-        .clk, .reset, .cmd_push, .cmd_data, .cmd_full, .rb_pop, .rb_data, .rb_empty,
+        .clk, .reset, .cmd_push, .cmd_data, .cmd_full, .cmd_count(), .rb_pop, .rb_data, .rb_empty,
         .idle, .flips, .errors, .disp_we, .disp_addr, .disp_wdata, .disp_pal);
 
     // The last finished frame, 8 KB. Nothing reads it here, and Vivado would
