@@ -767,8 +767,10 @@ on HDMI through the KVM. *Measured,* in two runs:
   throughout and the kernel's console messages turned up; it recorded
   nothing, because nothing went wrong.
 
-So one freeze in about 3 ½ hours, unexplained. M5 will run the board for
-long stretches; it is noted there to watch for it again
+So one freeze in about 3 ½ hours, unexplained. Automatic updates are now
+turned off on the board ([12](#12-setting-up-the-board)), so the kernel
+stays at 6.8.0-1036 and nothing installs in the background. M5 will run
+the board for long stretches; it is noted there to watch for it again
 ([milestone 4, 5](planning/milestone4.md#5-investigations)).
 
 
@@ -793,14 +795,30 @@ setup, from [R4](research/r4-kv260-workflow.md), is assumed: Ubuntu 24.04,
    driver take the screen back
    ([9.2](#92-switching-the-screen-and-switching-it-back)); if it is not 0,
    add `consoleblank=0` next to the `video=` argument.
-3. **Build and install** from the development machine:
+3. **Turn off automatic updates** *(from user, after M4)*. Ubuntu
+   installs updates by itself, including new kernels, and the switch to
+   live video depends on the display driver in the kernel. The updates
+   were also running a minute before M4's one freeze
+   ([11](#11-the-whole-game-at-60-fps)). Done on the board on
+   2026-12-20:
+   ```
+   # in /etc/apt/apt.conf.d/20auto-upgrades, both lines set to "0":
+   #   APT::Periodic::Update-Package-Lists "0";
+   #   APT::Periodic::Unattended-Upgrade "0";
+   sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades
+   sudo snap refresh --hold       # snaps update themselves too, every 4 hours
+   ```
+   `sudo apt upgrade` and `sudo snap refresh` still work when run by hand.
+   To undo: set both lines back to "1", `systemctl enable --now` the same
+   three, and `sudo snap refresh --unhold`.
+4. **Build and install** from the development machine:
    ```
    cmake --build --preset debug     # makes the GPU core's SystemVerilog and the game trace
    hw/board/build.sh fpga           # the bitstream and overlay (about 3 minutes)
    hw/board/build.sh ps             # the ARM side's programs
    hw/board/build.sh install        # all three to the board
    ```
-4. **On the board**:
+5. **On the board**:
    ```
    sudo xmutil unloadapp; sudo xmutil loadapp pf8
    sudo pf8-video live

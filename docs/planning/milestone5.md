@@ -50,7 +50,12 @@ Done when: the game is playable on HDMI with the keyboard.
 
 ## 5. Open questions
 
-None yet; raised at the check-in after M4. One to raise then: whether to
-turn off Ubuntu's automatic updates on the board. They were installing
-packages just before M4's freeze, and they changed the kernel during M4
-(6.8.0-1015 to 6.8.0-1036), which the switch to live video depends on.
+None yet; raised at the check-in after M4.
+
+Settled before the check-in: Ubuntu's automatic updates (and snap
+refreshes) are turned off on the board *(from user, 2026-12-20)*. They
+were installing packages just before M4's freeze, and they changed the
+kernel during M4 (6.8.0-1015 to 6.8.0-1036), which the switch to live
+video depends on. The board stays on 6.8.0-1036; how it was done and how
+to undo it is in the
+[guide, 12](../video-hardware.md#12-setting-up-the-board).
