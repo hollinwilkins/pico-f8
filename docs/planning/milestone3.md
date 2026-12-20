@@ -1,6 +1,6 @@
 # Milestone 3: the whole console in simulation
 
-Status: designed; waiting for the owner's review before P1. The check-in
+Status: designed and reviewed; P1 in progress. The check-in
 after M2 and research [R7](../research/r7-console-cpu.md) came first
 (*from user*); this design follows from them. Everything below is *from
 Claude, tentative* unless marked otherwise.
@@ -73,6 +73,11 @@ Done when:
   the whole console runs at 100 MHz on one clock. If that cannot be made
   to work, one 50 MHz clock for everything instead
   ([R7, section 12](../research/r7-console-cpu.md#12-open-questions)).
+- *From user* (M3-Q6, at the design review): the desktop build also takes
+  its assets from a `.pf8` cart, an assets-only one built without the
+  RISC-V compiler and embedded in the desktop program
+  ([4.8](#48-the-sdk-on-the-console)). The embedding was Claude's
+  recommendation; the owner chose B without naming a variant.
 - *From research* ([R7](../research/r7-console-cpu.md)):
   - Reset must *fall*: start high, go low, go high again.
   - Hardware divide and square root work; no `-mno-fdiv`.
@@ -149,12 +154,16 @@ written, and a check-in.
 - The format, in a header shared by every program that reads or writes it
   ([4.7](#47-the-cart-format)), with a small C library: checksum, checks,
   finding a section.
-- `tools/pf8cart`: builds a cart from the game's ELF and its asset
-  files, and prints a cart's contents. `pf8asset` gains raw outputs for
-  the sprite sheet, map and flags.
+- `tools/pf8cart`: builds a cart from the game's asset files, with or
+  without the game's RISC-V ELF; prints a cart's contents; and writes a
+  cart out as a C array for the desktop build. `pf8asset` gains raw
+  outputs for the sprite sheet, map and flags, and its generated asset C
+  file goes away.
 - The cart buffer in the console; the bench's loader reads a `.pf8`,
   checks it, and loads it the way the PS will.
-- The SDK takes its assets from the cart on the console.
+- The SDK takes its assets from the cart, on the console and on the
+  desktop ([M3-Q6](#2-decisions-this-milestone-starts-from)). M1's desktop
+  tests must still pass unchanged: same frames, same trace.
 - Tests: carts built and read back; broken carts refused (bad magic, bad
   checksum, a section past the end, code too big for RAM); the game run
   from its cart.
@@ -334,13 +343,16 @@ section data, each section starting on a 4-byte boundary
 The loader refuses a cart if: the magic or version is wrong, the checksum
 or total size does not match, the file is over 128 KB, any section runs
 past the end of the file, `CODE` and `BSS` do not fit in program RAM, or
-there is not exactly one `CODE` section. Unknown types are ignored, so
+there is not exactly one `CODE` section. A cart with no `CODE` is still a
+valid cart: the desktop build uses one, with only the assets in it; the
+console's loader is what demands code. Unknown types are ignored, so
 newer carts still load. Only `load_addr` of `CODE` and `BSS` means
 anything to the loader; asset sections are left to the SDK.
 
 The definitions live in one header, `sdk/include/pf8cart.h`, with the
 checks in `sdk/src/pf8cart.c`. The cart tool, the test bench's loader, the
-SDK on the console, and later the PS all use the same code.
+SDK (on the console and the desktop), and later the PS all use the same
+code.
 
 ### 4.8 The SDK on the console
 
@@ -360,8 +372,10 @@ structure in a generated C file linked into the game. That becomes a port
 function, `pf8_port_assets()`. On the console it walks the cart's section
 table in the cart buffer and points at the `GFX`, `MAP` and `FLAGS`
 sections there; nothing is copied into program RAM, which saves the game
-about 10 KB of it (8 KB sprite sheet, 2 KB map, 256 bytes of flags). On the desktop it returns the linked structure as now
-([M3-Q6](#6-open-questions)). Either way the SDK uploads the same bytes
+about 10 KB of it (8 KB sprite sheet, 2 KB map, 256 bytes of flags). On the desktop, *from user*
+([M3-Q6](#2-decisions-this-milestone-starts-from)), the build makes an
+assets-only cart with `pf8cart` (no RISC-V compiler needed) and links its
+bytes into the program as a C array; the same SDK code walks it. Either way the SDK uploads the same bytes
 with the same commands, so the command words stay identical.
 
 ### 4.9 Testing
@@ -421,7 +435,8 @@ their output unchanged on a write ("no change"), so the simulation body
 behaves like the FPGA's.
 
 If the xPack GCC is missing, CMake skips the RISC-V targets and the
-console tests with a message, so the desktop build still works alone.
+console tests with a message, so the desktop build still works alone. The
+desktop's assets-only cart needs only the host compiler.
 
 The folder is `hw/console/`, not `hw/cpu/` as the overview planned: it
 holds the whole console, of which the CPU is one part.
@@ -437,13 +452,5 @@ M3-I1 to M3-I7 were answered by
 
 ## 6. Open questions
 
-**M3-Q6: where does the desktop build get its assets?**
-
-| Option | What it means |
-|---|---|
-| **A. Linked into the program, as now** | The desktop build needs no RISC-V compiler and no cart; only the console reads carts |
-| B. From the `.pf8` cart too | One path for both, so the desktop also tests the cart; but the desktop build then needs the cart, and with it the RISC-V compiler |
-
-*From Claude:* **A**. The console tests cover the cart path, and
-keeping the desktop independent of the RISC-V tools keeps M1's quick
-build and tests working on any machine.
+None open. M3-Q6 is answered
+([section 2](#2-decisions-this-milestone-starts-from)).

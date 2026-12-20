@@ -1,7 +1,7 @@
 # pico-f8 plan: overview of the first version
 
 Status: M1 and M2 are done and reviewed. M3 is designed (research R7
-first) and waiting for the owner's review. M4–M6 are outlines only and
+first) and reviewed; P1 is in progress. M4–M6 are outlines only and
 will be designed at the check-in before each one starts.
 
 **Provenance and status labels used in this plan**
