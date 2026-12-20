@@ -1,7 +1,8 @@
 # Milestone 3: the whole console in simulation
 
-Status: outline only, not designed yet. It will be designed at the check-in
-after M2. Everything below is *from Claude, tentative* unless marked
+Status: outline only, not designed yet. Check-in after M2 in progress:
+questions in [section 6](#6-open-questions), research proposed in
+[section 5](#5-investigations-carried-in). Everything below is *from Claude, tentative* unless marked
 otherwise.
 
 Labels are explained in [overview.md](overview.md).
@@ -54,16 +55,36 @@ frames as the desktop run.
 - *From research:* floating-point divide and square root hang in Verilator;
   `-mno-fdiv` works around it
   ([R3 section 4.4](../research/r3-riscv-core.md#44-divide-and-square-root-hang-in-verilator)).
+- *Measured* at the check-in (toward [R3-I3](../research/r3-riscv-core.md#8-not-yet-answered)):
+  the game, SDK, font and assets compiled for RV32IMF (`-O2 -mno-fdiv`,
+  newlib with no system calls) are 23 KB: about 10 KB of code including
+  the software divide, 12 KB of sprite sheet, map and font, and 1 KB of
+  data. Stack not yet measured.
+- *From M2:* the GPU takes command words through a FIFO with a `full`
+  flag and gives read-back words through a second FIFO
+  ([gpu-hardware.md 4.4](../gpu-hardware.md#44-the-top-module)); a game
+  frame keeps it busy for at most 13.6% of a 60 fps frame at 100 MHz.
 
 ## 5. Investigations carried in
 
-- [R3-I1](../research/r3-riscv-core.md#8-not-yet-answered): why divide and
-  square root hang. Start of this milestone.
-- [R3-I3](../research/r3-riscv-core.md#8-not-yet-answered): how much program
-  RAM the game needs.
-- New: how many frames per second the full-console simulation runs at, to
-  decide how long a replay test can be.
+*From Claude, proposed:* one research doc, R7, before the design, as R6
+came before M2's. It answers:
+
+| ID | Investigation | Why it matters |
+|---|---|---|
+| M3-I1 | Why divide and square root hang in Verilator ([R3-I1](../research/r3-riscv-core.md#8-not-yet-answered)): a newer Verilator, `--timing`, the unit's own tests | Until fixed, games use software divide and square root (slower, 2 KB more code) |
+| M3-I2 | CV32E40P's data port held waiting (`gnt` low) on a store to a full FIFO: does the core simply wait? | Decides how the SDK sends words when the GPU is behind ([M3-Q3](#6-open-questions)) |
+| M3-I3 | Start-up code, linker script and C library for a bare-metal game (newlib nano or picolibc) | The RISC-V side of the SDK |
+| M3-I4 | Simulation speed of CV32E40P plus the M2 GPU, in frames per second | How long a replay test can be on every build |
+| M3-I5 | Program RAM the game needs, stack included ([R3-I3](../research/r3-riscv-core.md#8-not-yet-answered)) | Sizes program RAM ([M3-Q2](#6-open-questions)) |
 
 ## 6. Open questions
 
-None yet; raised at the check-in after M2.
+Raised at the check-in after M2 (*from Claude*); waiting for the owner.
+
+| ID | Question | Options (first is recommended) |
+|---|---|---|
+| M3-Q1 | Where do the game's sprite sheet, map and flags live on the console? | A: as sections of the `.pf8` cart, uploaded by the SDK at start-up, as the [architecture draft](../architecture.md#cart-format-pf8--proposed) says. B: linked into the program as in M1; the cart holds code only |
+| M3-Q2 | How big may a cart and program RAM be? | A: 64 KB each (the game needs 23 KB; 32 block RAMs, 22% of the chip). B: 128 KB each (64 block RAMs, 44%). C: 32 KB each (tight: no room to grow) |
+| M3-Q3 | What happens when the game sends a word and the GPU's command FIFO is full? | A: the store waits in hardware until there is room; the SDK just writes. B: the SDK reads a status register and waits in software |
+| M3-Q4 | Research before the design? | A: R7 as above, then the M3 design for review. B: design now, investigate during the phases |
